@@ -134,7 +134,7 @@ Calling a node with keyword arguments merges them into the node's attributes.
 end
 
 """
-A vector positional child is flattened one level into the child list, in both
+A vector positional child is spliced into the child list, in both
 the builder and the call form — so a long child list can be passed as one
 vector instead of splatted, holding the same children and rendering
 byte-identical HTML.
@@ -174,6 +174,73 @@ elements of a vector argument, and children appended through the call syntax.
     # the reported shape: an optional child written with a ternary
     show_x = false
     @test html(h.div("a", show_x ? h.p("x") : nothing, "b")) == "<div>ab</div>"
+end
+
+"""
+A tuple, a vector inside the children or a generator holds children: its
+elements are spliced in order, at any depth, by the builder and the call
+syntax, so every serializer writes the nodes. Before, such a value was one
+child, and HTML, Markdown and HXML all wrote its Julia `repr`
+(`(HTMX.Node(:dt, …), HTMX.Node(:dd, …))`). The reported shape is a definition
+list built from `(dt, dd)` pairs, splatted or passed as one vector (snag
+`tuple-child-of-a-93bb4a5d`). Splicing stays linear in the child count, and a
+tuple child of any length or mix shares one compiled method.
+"""
+@testitem "tuple, nested and generator children are spliced" setup=[HTMXTestHelpers] tags=[:unit, :nodes] begin
+    G = [("a", "Alpha", "first"), ("b", "Beta", "second")]
+    pairs = [(h.dt(id = k)(t), h.dd(x)) for (k, t, x) in G]
+    flat = h.dl(h.dt(id = "a")("Alpha"), h.dd("first"), h.dt(id = "b")("Beta"), h.dd("second"))
+    @test html(flat) == "<dl><dt id=\"a\">Alpha</dt><dd>first</dd><dt id=\"b\">Beta</dt><dd>second</dd></dl>"
+    for n in (h.dl(pairs...), h.dl(pairs), h.dl()(pairs...), h.dl()(pairs), h.dl(p for p in pairs))
+        @test HTMX.children(n) == Any[x for p in pairs for x in p]  # the same node objects, in order
+        @test html(n) == html(flat)
+        @test to_md(n) == to_md(flat)
+        @test hxml(n) == hxml(flat)
+        @test !occursin("Node(", html(n) * to_md(n) * hxml(n))
+    end
+    # a tuple argument, nested vectors, a generator
+    @test html(h.p(("x", h.br(), h.small("y")))) == "<p>x<br><small>y</small></p>"
+    @test html(h.div([[h.p("1"), h.p("2")], [h.p("3")]])) == "<div><p>1</p><p>2</p><p>3</p></div>"
+    @test hxml(h.div([[h.p("1")], (h.p("2"),)])) == hxml(h.div(h.p("1"), h.p("2")))
+    @test html(h.ul(h.li(x) for x in ("a", "b"))) == "<ul><li>a</li><li>b</li></ul>"
+    @test to_md(h.ul(h.li(x) for x in ("a", "b"))) == to_md(h.ul(h.li("a"), h.li("b")))
+    # any depth and mix, with `nothing` dropped wherever it sits; a splice that
+    # starts mid-vector after dropped `nothing`s keeps the order
+    @test HTMX.children(h.div("a", Any[nothing, ("b", nothing, ["c", (nothing, "d")]), "e"], nothing, ("f",))) ==
+          ["a", "b", "c", "d", "e", "f"]
+    @test HTMX.children(h.div(Any["a", nothing, "b", ("c", "d"), nothing, "e", ["f"]])) ==
+          ["a", "b", "c", "d", "e", "f"]
+    @test HTMX.children(h.div(Union{Nothing,Tuple{String,String}}[("a", "b"), nothing, ("c", "d")])) ==
+          ["a", "b", "c", "d"]
+    @test HTMX.children(h.div((), Any[], (nothing,), [()])) == []
+    @test HTMX.children(h.div(view(Any["x", ("a", "b"), "c"], 2:3))) == ["a", "b", "c"]
+    # hyperscript inside a tuple still moves to the `_` attribute
+    hs = HTMX.HyperscriptString("on click log 1")
+    @test html(h.div((hs, "x"))) == html(h.div(hs, "x")) == "<div _=\"\non click log 1\">x</div>"
+    # a vector whose elements are each one child appends as it is
+    @test HTMX._one_child_each(HTMX.Node) && HTMX._one_child_each(String)
+    @test !HTMX._one_child_each(Any) && !HTMX._one_child_each(Tuple{HTMX.Node,HTMX.Node}) &&
+          !HTMX._one_child_each(Union{Nothing,HTMX.Node}) && !HTMX._one_child_each(Vector{HTMX.Node})
+    # the exact-parts constructor keeps its children as given
+    @test HTMX.children(HTMX.Node(:div, Dict(), [("a", "b")])) == [("a", "b")]
+    # one compiled method for every tuple child that arrives through a dynamic call
+    m = which(HTMX._push_flat!, Tuple{Vector{Any},Tuple})
+    instances() = Set(mi.specTypes for mi in Base.specializations(m))
+    HTMX._flatten(Base.inferencebarrier(((h.b("warm"), "up"),)))
+    before = instances()
+    for n in 13:24                          # tuple lengths no other item builds
+        HTMX._flatten(Base.inferencebarrier((ntuple(i -> isodd(i) ? "t$i" : h.em("e$i"), n),)))
+    end
+    @test instances() == before
+    # linear: doubling the pairs roughly doubles allocation
+    small = [(h.dt("t$k"), h.dd("d$k")) for k in 1:1000]
+    large = [(h.dt("t$k"), h.dd("d$k")) for k in 1:2000]
+    h.dl(small)  # warmup
+    @test @allocated(h.dl(large)) < 3 * @allocated(h.dl(small))
+    mixed_small = Any[small; nothing]
+    mixed_large = Any[large; nothing]
+    h.dl(mixed_small)
+    @test @allocated(h.dl(mixed_large)) < 3 * @allocated(h.dl(mixed_small))
 end
 
 """

@@ -39,26 +39,81 @@ Create a [`HyperscriptString`](@ref) literal. Equivalent to `HyperscriptString("
 macro __str(ex)
     :($HyperscriptString($(esc(Meta.parse("\"$ex\"")))))
 end
-_push_flat!(out, a::AbstractVector) = append!(out, a)
-# A vector that can hold `nothing`: append it, then close the gaps in the
-# appended tail in place (`out` is `_flatten`'s own fresh buffer).
-function _push_flat!(out, a::AbstractVector{>:Nothing})
-    n = length(out)
+# A value that holds children instead of being one: a vector, a tuple
+# (`(h.dt(term), h.dd(text))`, a cell's `(text, h.br(), note)`) or a generator
+# (`h.li(x) for x in xs`). Its elements are spliced in order, at any depth, so
+# a vector of `(dt, dd)` pairs gives `dt, dd, dt, dd`. No serializer has a
+# meaning for such a value as one child: written with `string`, it was the
+# Julia `repr` of its nodes.
+const _Spliced = Union{AbstractVector,Tuple,Base.Generator}
+# `c isa _Spliced`, tested one kind at a time: a test against the whole union
+# costs about three times as much, the abstract `AbstractVector` most of it.
+_holds_children(c) = c isa Tuple || c isa Base.Generator || c isa AbstractVector
+
+# Whether each element of a vector with element type `T` is exactly one
+# child, so the vector appends as it is (`Vector{Node}`, `Vector{String}`).
+# Both tests fold to a constant for a known `T`.
+_one_child_each(::Type{T}) where {T} = isconcretetype(T) && !(T <: Union{Nothing,_Spliced})
+
+function _push_flat!(out, a::AbstractVector)
+    _one_child_each(eltype(a)) && return append!(out, a)
+    if eltype(a) <: _Spliced  # every element holds children: `[(dt, dd), …]`
+        for x in a
+            _push_flat!(out, x)
+        end
+        return out
+    end
+    start = length(out)
     append!(out, a)
-    for i in n+1:length(out)
+    # Close the gaps that `nothing` elements leave in the appended tail, in
+    # place (`out` is `_flatten`'s own fresh buffer). At the first element
+    # that holds children, drop the tail not yet read and splice the rest of
+    # `a` element by element, which keeps the whole walk linear. The test
+    # against the abstract `AbstractVector` costs more than the rest of this
+    # loop, so it runs only for a type not met yet: an element of the same
+    # type as a node, a string or the last element tested is one child.
+    n = start
+    leaf = Node
+    for i in start+1:length(out)
         c = out[i]
-        isnothing(c) || (out[n += 1] = c)
+        c === nothing && continue
+        T = typeof(c)
+        if !(T === leaf || T === Node || T === String)
+            if _holds_children(c)
+                resize!(out, n)
+                for x in view(a, firstindex(a) + (i - start - 1):lastindex(a))
+                    _push_flat!(out, x)
+                end
+                return out
+            end
+            leaf = T
+        end
+        out[n += 1] = c
     end
     resize!(out, n)
 end
+# A tuple child of any length or mix: one compiled method, as for `_flatten`.
+function _push_flat!(out, @nospecialize(t::Tuple))
+    for i in 1:nfields(t)
+        _push_flat!(out, getfield(t, i))
+    end
+    out
+end
+function _push_flat!(out, g::Base.Generator)
+    for x in g
+        _push_flat!(out, x)
+    end
+    out
+end
 _push_flat!(out, a) = push!(out, a)
 _push_flat!(out, ::Nothing) = out
-# Flatten one level of positional children in linear time: a vector argument
-# splices its elements in order, anything else becomes one child. (Folding
-# `vcat` across the arguments instead is quadratic in the child count.) A
-# `nothing` child, or a `nothing` element of a vector, is no child at all, as a
-# `nothing` attribute is no attribute: `cond ? h.p("x") : nothing` leaves the
-# paragraph out instead of writing the text "nothing".
+# Flatten positional children in linear time: a vector, tuple or generator
+# argument splices its elements in order, at any depth, and anything else
+# becomes one child. (Folding `vcat` across the arguments instead is quadratic
+# in the child count.) A `nothing` child, or a `nothing` element of a
+# collection, is no child at all, as a `nothing` attribute is no attribute:
+# `cond ? h.p("x") : nothing` leaves the paragraph out instead of writing the
+# text "nothing".
 #
 # `args` is the caller's positional tuple, a new type for every child count and
 # mix (`NTuple{83,Node}`, `Tuple{String,Node,String}`). The vararg builders
@@ -155,11 +210,13 @@ Base.show(io::IO, ::MIME"text/html", raw::Raw) = print(io, raw.html)
 Immutable HTML node. Keyword arguments become HTML attributes (underscores are
 converted to hyphens, e.g. `hx_get` → `hx-get`). Attributes set to `nothing` or
 `false` are omitted; `true` renders as `name="true"` (browsers treat the quoted
-value as truthy). Positional arguments become children. An `AbstractVector`
-argument is flattened one level: its elements become children in order, so a
-long child list can be passed as one vector instead of splatted. A `nothing`
-child (or vector element) is dropped, as a `nothing` attribute is, so an
-optional child is written `cond ? h.p("x") : nothing`.
+value as truthy). Positional arguments become children. A vector, tuple or
+generator argument holds children: its elements become children in order, at
+any depth, so a long child list can be passed as one vector instead of
+splatted, a pair `(h.dt(term), h.dd(text))` gives two children, and
+`h.ul(h.li(x) for x in xs)` one `li` per `x`. A `nothing` child (or element)
+is dropped, as a `nothing` attribute is, so an optional child is written
+`cond ? h.p("x") : nothing`.
 
 Use call syntax to append children or merge attributes:
 
@@ -243,10 +300,11 @@ standard way to build elements:
     )
 
 Keyword arguments become attributes (underscores → hyphens). Positional arguments
-become children. An `AbstractVector` argument is flattened one level: its
-elements become children in order, so a long child list can be passed as one
-vector instead of splatted. A `nothing` child (or vector element) is dropped,
-so `cond ? h.p("x") : nothing` writes the paragraph or nothing. Attributes set
+become children. A vector, tuple or generator argument holds children: its
+elements become children in order, at any depth, so a long child list can be
+passed as one vector instead of splatted, and `h.dl([(h.dt(k), h.dd(v)) for
+(k, v) in pairs])` writes `dt, dd, dt, dd`. A `nothing` child (or element) is
+dropped, so `cond ? h.p("x") : nothing` writes the paragraph or nothing. Attributes set
 to `nothing` or `false` are omitted; `true` renders as `name="true"` (browsers
 treat the quoted value as truthy).
 """
