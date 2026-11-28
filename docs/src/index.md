@@ -20,6 +20,7 @@ h.div(class="card")(h.h1("Hello"), h.p("world"))      # build nodes
 h.button(hx_get="/click", hx_target="#out")("Go")     # HTMX attributes (underscore→hyphen)
 h.input(type="checkbox", checked=true, disabled=false) # nothing/false omitted; true → checked="true"
 h.ul([h.li(x) for x in items])                        # vector children are flattened (no `...` needed)
+h.dl([(h.dt(k), h.dd(v)) for (k, v) in terms])       # so are tuples and generators, at any depth
 h.p("Total", done ? h.small(" (final)") : nothing)    # a `nothing` child is dropped
 
 h.button(_"on click toggle .open on #menu")("Menu")  # Hyperscript snippet → `_` attribute
@@ -72,7 +73,21 @@ h.ul([h.li(it) for it in items])
 <ul><li>apple</li><li>banana</li><li>cherry</li></ul>
 ```
 
-A `nothing` child, or a `nothing` element of a vector argument, is dropped, the
+A tuple or a generator holds children the same way, and so does a vector
+inside the children, at any depth. A list of `(term, definition)` pairs is a
+definition list, and a generator needs no brackets:
+
+```julia
+terms = [("htmx", "HTML over the wire"), ("Pico", "minimal CSS")]
+h.dl([(h.dt(t), h.dd(d)) for (t, d) in terms])
+h.ul(h.li(it) for it in items)
+```
+```html
+<dl><dt>htmx</dt><dd>HTML over the wire</dd><dt>Pico</dt><dd>minimal CSS</dd></dl>
+<ul><li>apple</li><li>banana</li><li>cherry</li></ul>
+```
+
+A `nothing` child, or a `nothing` element of a vector, tuple or generator, is dropped, the
 same way a `nothing` attribute is omitted. So an optional child is written the
 usual Julia way, and the HTML, Markdown and HXML output carry no trace of it:
 

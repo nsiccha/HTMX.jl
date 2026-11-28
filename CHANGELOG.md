@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.3
+
+- A tuple, a vector inside the children or a generator holds children: the
+  builder (`h.tag(...)`, `Node(tag, args...)`) and the call syntax
+  (`node(args...)`) splice its elements in order, at any depth, and drop a
+  `nothing` wherever it sits. Before, only a vector argument was spliced, and
+  anything else was one child that HTML, Markdown and HXML all wrote as its
+  Julia `repr`: `h.dl([(h.dt(k), h.dd(v)) for (k, v) in pairs]...)` showed
+  `(HTMX.Node(:dt, …), HTMX.Node(:dd, …))` as text instead of a definition
+  list. That call, the same vector passed without `...`, a tuple argument
+  `h.p(("x", h.br(), h.small("y")))`, nested vectors and
+  `h.ul(h.li(x) for x in xs)` now give the nodes. A vector whose elements are
+  each one child (`Vector{Node}`, `Vector{String}`) still appends as it is.
+  The exact-parts constructor `Node(tag, attrs, children)` keeps its children
+  as given.
+
 ## 1.4.2
 
 - In Markdown, text of only spaces or tabs between elements no longer indents
