@@ -268,12 +268,13 @@ end
 # both serialize identically. Self-closing leaf; href omits when absent (back /
 # close / new carry none), verb omits when GET or absent.
 function _hxml_behavior_tag(io; trigger, action, href=nothing, verb=nothing, target=nothing, delay=nothing)
-    print(io, "<behavior trigger=\"", trigger, '"')
+    print(io, "<behavior")
+    _xml_attribute(io, :trigger, trigger)
     _xml_attribute(io, :action, action)
     _xml_attribute(io, :href, href)
-    (verb === nothing || verb == "GET") || print(io, " verb=\"", verb, '"')
+    (verb === nothing || verb == "GET") || _xml_attribute(io, :verb, verb)
     _xml_attribute(io, :target, target)
-    delay === nothing || print(io, " delay=\"", delay, '"')
+    _xml_attribute(io, :delay, delay)
     print(io, " />")
 end
 
@@ -494,6 +495,7 @@ _hxml(io, m, node::Node, ::Val{:dt}) = _hxml_text(io, m, node, "dt")
 # Embedded external content (iframe/embed/object — e.g. a PDF preview) →
 # <web-view url=…>, Hyperview's in-app browser. src/data → url.
 for t in (:iframe, :embed, :object)
+    @eval _hxml_tag_inline(::Val{$(QuoteNode(t))}) = false
     @eval _hxml(io, m, node::Node, ::Val{$(QuoteNode(t))}) =
         _hxml_open(io, node, "web-view"; styleid="web-view", selfclose=true,
             extra=(("url", get(attrs(node), :src, get(attrs(node), :data, nothing))),))
