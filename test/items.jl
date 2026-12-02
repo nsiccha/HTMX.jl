@@ -848,6 +848,57 @@ formatting (bold, code, link).
 end
 
 """
+Markdown images retain their source and alternate text as image attributes,
+including inside links and formatted paragraphs. HTML escapes both attributes.
+"""
+@testitem "md_to_node - images retain source and alternate text" setup=[HTMXTestHelpers] tags=[:unit, :markdown, :parser, :escaping] begin
+    import Markdown
+    image = Markdown.Image("/plot?a=1&b=\"<x>\"", "A & <B> \"quote\" 'apostrophe'")
+    node = md_to_node(image)
+    @test node isa Node
+    @test HTMX.tag(node) === :img
+    @test HTMX.attrs(node) == Dict(:src => image.url, :alt => image.alt)
+    @test isempty(HTMX.children(node))
+    @test html(node) ==
+        "<img src=\"/plot?a=1&amp;b=&quot;&lt;x&gt;&quot;\" alt=\"A &amp; &lt;B&gt; &quot;quote&quot; &#39;apostrophe&#39;\">"
+    @test html(md_to_node("before ![plot](/plot.png) after")) ==
+        "<div><p>before <img src=\"/plot.png\" alt=\"plot\"> after</p></div>"
+    @test html(md_to_node("[![plot](/plot.png)](/full)")) ==
+        "<div><p><a href=\"/full\"><img src=\"/plot.png\" alt=\"plot\"></a></p></div>"
+    @test html(md_to_node("![](/plot.png)")) ==
+        "<div><p><img src=\"/plot.png\" alt=\"\"></p></div>"
+end
+
+"""
+An ordered Markdown list preserves its starting number through AST conversion
+and re-rendering. Default and unordered lists retain their previous HTML.
+"""
+@testitem "md_to_node - ordered lists preserve their starting number" setup=[HTMXTestHelpers] tags=[:unit, :markdown, :parser] begin
+    import Markdown
+    for start in (0, 1, 3, 999_999_999)
+        ast = Markdown.parse("$start. first")
+        before = repr(ast)
+        node = md_to_node(ast)
+        list = only(HTMX.children(node))
+        @test HTMX.tag(list) === :ol
+        @test get(HTMX.attrs(list), :start, "1") == string(start)
+        @test only(Markdown.parse(to_md(node)).content).ordered == start
+        @test repr(ast) == before
+    end
+    @test html(md_to_node("1. first")) == "<div><ol><li><p>first</p></li></ol></div>"
+    @test html(md_to_node("- first")) == "<div><ul><li><p>first</p></li></ul></div>"
+    @test html(md_to_node("3. first\n4. second")) ==
+        "<div><ol start=\"3\"><li><p>first</p></li><li><p>second</p></li></ol></div>"
+    # Nested lists carry their own starts, independently of the outer one.
+    ast = Markdown.parse("3. outer\n\n    7. inner")
+    outer = only(HTMX.children(md_to_node(ast)))
+    inner = last(HTMX.children(only(HTMX.children(outer))))
+    @test HTMX.attrs(outer)[:start] == "3"
+    @test HTMX.tag(inner) === :ol
+    @test HTMX.attrs(inner)[:start] == "7"
+end
+
+"""
 GFM task-list markers become disabled checkbox inputs. Checked markers accept
 both lowercase and uppercase `x`, while unchecked items omit `checked`.
 """

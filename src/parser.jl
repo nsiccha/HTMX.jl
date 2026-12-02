@@ -32,6 +32,7 @@ _md_to_node(b::Markdown.Bold) = h.strong(_md_inline_to_node.(b.text))
 _md_to_node(i::Markdown.Italic) = h.em(_md_inline_to_node.(i.text))
 _md_to_node(c::Markdown.Code) = c.language == "" ? h.code(c.code) : h.pre(h.code(c.code))
 _md_to_node(l::Markdown.Link) = h.a(_md_inline_to_node.(l.text); href=l.url)
+_md_to_node(i::Markdown.Image) = h.img(; src=i.url, alt=i.alt)
 _md_to_node(::Markdown.LineBreak) = h.br()
 for level in 1:6
     @eval _md_to_node(hdr::Markdown.Header{$level}) =
@@ -39,8 +40,10 @@ for level in 1:6
 end
 _md_to_node(bq::Markdown.BlockQuote) = h.blockquote(_md_to_node.(bq.content))
 _md_to_node(list::Markdown.List) = begin
-    tag = list.ordered == -1 ? h.ul : h.ol
-    tag([_li_for(item) for item in list.items])
+    items = [_li_for(item) for item in list.items]
+    list.ordered == -1 && return h.ul(items)
+    # Keep the default HTML spelling, but retain an explicit non-default start.
+    h.ol(items; start=list.ordered == 1 ? nothing : list.ordered)
 end
 _li_for(item) = begin
     info = _task_list_marker(item)

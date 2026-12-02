@@ -2,6 +2,10 @@
 
 ## 1.4.4
 
+- `md_to_node` converts Markdown images to image nodes with their source and
+  alternate text, instead of printing the Julia AST representation. Ordered
+  lists retain a non-default starting number, including zero; default lists
+  keep their existing HTML spelling.
 - HXML behavior nodes escape `trigger`, `verb` and `delay` with the same XML
   attribute writer as `action`, `href` and `target`. Quotes and other XML
   metacharacters in these values no longer corrupt the emitted markup.
