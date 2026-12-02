@@ -1958,6 +1958,41 @@ anchor navigation uses the same behavior emitter.
 end
 
 """
+Every behavior attribute is XML-escaped, including explicit trigger, verb and
+delay values and the trigger derived from an HTML node's hx-trigger attribute.
+"""
+@testitem "hxml - behavior attributes escape XML metacharacters" setup=[HTMXTestHelpers] tags=[:unit, :hxml, :navigation, :escaping] begin
+    payload = "event\"&<>'"
+    escaped = "event&quot;&amp;&lt;&gt;&apos;"
+    @test hxml(h.behavior(; trigger=payload, action=payload, href=payload,
+                          verb=payload, target=payload, delay=payload)) ==
+        "<behavior trigger=\"$escaped\" action=\"$escaped\" href=\"$escaped\" " *
+        "verb=\"$escaped\" target=\"$escaped\" delay=\"$escaped\" />"
+    @test hxml(h.button("Go"; hx_get="/go", hx_trigger=payload)) ==
+        "<text style=\"button\"><behavior trigger=\"$escaped\" " *
+        "action=\"replace-inner\" href=\"/go\" />Go</text>"
+    # Default GET and absent optional fields keep their existing omission rules.
+    @test hxml(h.behavior(; verb="GET", delay=nothing)) ==
+        "<behavior trigger=\"press\" action=\"push\" />"
+end
+
+"""
+Embedded web content emits its own Hyperview element. Like images, it is a
+direct view child, separating the bare-text runs on either side of it.
+"""
+@testitem "hxml - embedded web views stay outside text runs" setup=[HTMXTestHelpers] tags=[:unit, :hxml, :layout] begin
+    for tag in (:iframe, :embed, :object)
+        node = tag === :object ? h(tag; data="/doc?a=1&b=2") : h(tag; src="/doc?a=1&b=2")
+        own = "<web-view style=\"web-view\" url=\"/doc?a=1&amp;b=2\" />"
+        @test hxml(node) == own
+        @test hxml(h.div(node)) == "<view style=\"div\">$own</view>"
+        @test hxml(h.div("before", node, "after")) ==
+            "<view style=\"div\"><text>before</text>$own<text>after</text></view>"
+        @test hxml(h.div(node, node)) == "<view style=\"div\">$own$own</view>"
+    end
+end
+
+"""
 Representative navigation, behavior, link, and table output is balanced XML;
 the local checker also rejects a mismatched closing tag.
 """
