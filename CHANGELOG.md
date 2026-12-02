@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.5
+
+- Support OrderedCollections 2 alongside major 1, allowing consumers to resolve
+  current releases while preserving Julia 1.10 support.
+
 ## 1.4.4
 
 - `md_to_node` converts Markdown images to image nodes with their source and
