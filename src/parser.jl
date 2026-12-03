@@ -5,6 +5,10 @@
 
 Convert a markdown string or `Markdown.jl` AST into `h.*` HTML nodes.
 
+Code in inline containers becomes `code`; block code becomes `pre > code`,
+including unlabelled fenced and indented blocks. A standalone `Markdown.Code`
+is treated as a block, as in Markdown.jl's HTML renderer.
+
 Inline math uses MathJax's `\\(...\\)` delimiters; display math (including
 fenced `math` blocks and standalone `Markdown.LaTeX` nodes) uses double-dollar
 delimiters. Formula text is HTML-escaped like other ordinary node children.
@@ -20,9 +24,10 @@ md_to_node(s::AbstractString) = _md_to_node(Markdown.parse(s))
 md_to_node(x) = _md_to_node(x)
 
 # Internal recursive converter — handles Markdown AST nodes and string leaves
-# Markdown.LaTeX carries no inline/block flag, so inline-content containers
+# Code and LaTeX carry no inline/block flag, so their enclosing containers
 # select inline conversion while document/list/blockquote blocks keep display.
 _md_inline_to_node(x) = _md_to_node(x)
+_md_inline_to_node(c::Markdown.Code) = h.code(c.code)
 _md_inline_to_node(l::Markdown.LaTeX) = "\\($(l.formula)\\)"
 
 _md_to_node(s::AbstractString) = s
@@ -30,7 +35,7 @@ _md_to_node(md::Markdown.MD) = h.div(_md_to_node.(md.content))
 _md_to_node(p::Markdown.Paragraph) = h.p(_md_inline_to_node.(p.content))
 _md_to_node(b::Markdown.Bold) = h.strong(_md_inline_to_node.(b.text))
 _md_to_node(i::Markdown.Italic) = h.em(_md_inline_to_node.(i.text))
-_md_to_node(c::Markdown.Code) = c.language == "" ? h.code(c.code) : h.pre(h.code(c.code))
+_md_to_node(c::Markdown.Code) = h.pre(_md_inline_to_node(c))
 _md_to_node(l::Markdown.Link) = h.a(_md_inline_to_node.(l.text); href=l.url)
 _md_to_node(i::Markdown.Image) = h.img(; src=i.url, alt=i.alt)
 _md_to_node(::Markdown.LineBreak) = h.br()
