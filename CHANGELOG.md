@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.7
+
+- `md_to_node` distinguishes inline code from code blocks by their enclosing
+  Markdown container, rather than by the presence of a language label.
+  Unlabelled fenced and indented blocks now retain `pre > code` structure
+  and whitespace; code inside paragraphs, formatting, headings, links and
+  table cells stays inline. A standalone `Markdown.Code` is a block, matching
+  Markdown.jl's HTML renderer; wrap it in `Markdown.Paragraph` for inline use.
+
 ## 1.4.6
 
 - Markdown nodes printed through an `IOContext` retain the active document's

@@ -1046,6 +1046,66 @@ HTML escaping for ampersands, quotes, apostrophes, and angle brackets.
 end
 
 """
+Code gets its inline/block meaning from its container, not its language label.
+Unlabelled fenced and indented blocks retain whitespace and block structure,
+including inside lists and blockquotes. Inline containers never introduce a pre.
+"""
+@testitem "md_to_node - code follows inline and block context" setup=[HTMXTestHelpers] tags=[:unit, :markdown, :parser, :escaping] begin
+    import Markdown
+
+    payload = "<x> & 'quoted'\n  indented"
+    escaped = "&lt;x&gt; &amp; &#39;quoted&#39;\n  indented"
+    block_html = "<pre><code>$escaped</code></pre>"
+    for source in ("```\n$payload\n```", "    " * replace(payload, "\n" => "\n    "),
+                   "```julia\n$payload\n```", "```unfamiliar-language\n$payload\n```")
+        ast = Markdown.parse(source)
+        before = deepcopy(ast)
+        @test only(ast.content) isa Markdown.Code
+        @test only(ast.content).code == payload
+        @test html(md_to_node(source)) == "<div>$block_html</div>"
+        @test html(md_to_node(ast)) == "<div>$block_html</div>"
+        roundtrip = only(Markdown.parse(to_md(md_to_node(ast))).content)
+        @test roundtrip isa Markdown.Code
+        @test roundtrip.code == payload
+        @test repr(ast) == repr(before)
+    end
+
+    @test html(md_to_node("> ```\n> x\n> ```")) ==
+        "<div><blockquote><pre><code>x</code></pre></blockquote></div>"
+    @test html(md_to_node("- ```\n  x\n  ```")) ==
+        "<div><ul><li><pre><code>x</code></pre></li></ul></div>"
+    @test html(md_to_node("- [ ] `inline`\n\n  ```\n  block\n  ```")) ==
+        "<div><ul><li><input type=\"checkbox\" disabled=\"true\"> <code>inline</code>" *
+        "<pre><code>block</code></pre></li></ul></div>"
+    for (source, expected) in (
+        ("`x`", "<p><code>x</code></p>"),
+        ("**`x`**", "<p><strong><code>x</code></strong></p>"),
+        ("*`x`*", "<p><em><code>x</code></em></p>"),
+        ("[`x`](/code)", "<p><a href=\"/code\"><code>x</code></a></p>"),
+        ("- `x`", "<ul><li><p><code>x</code></p></li></ul>"),
+        ("> `x`", "<blockquote><p><code>x</code></p></blockquote>"))
+        @test html(md_to_node(source)) == "<div>$expected</div>"
+    end
+    for level in 1:6
+        @test html(md_to_node(repeat("#", level) * " `x`")) ==
+            "<div><h$level><code>x</code></h$level></div>"
+    end
+    table = html(md_to_node("| `head` | B |\n|---|---|\n| `cell` | c |"))
+    @test occursin("><code>head</code></th>", table)
+    @test occursin("><code>cell</code></td>", table)
+    @test !occursin("<pre>", table)
+
+    # Reuse the very same AST leaf in either context; neither conversion mutates it.
+    for language in ("", "julia", "unfamiliar-language")
+        code = Markdown.Code(language, payload)
+        @test html(md_to_node(code)) == block_html
+        @test html(md_to_node(Markdown.Paragraph(Any[code]))) == "<p><code>$escaped</code></p>"
+        @test code.language == language
+        @test code.code == payload
+    end
+end
+
+"""
 Inline and fenced Markdown code is escaped exactly once before becoming HTML,
 covering ampersands, quotes, apostrophes, and angle brackets.
 """
