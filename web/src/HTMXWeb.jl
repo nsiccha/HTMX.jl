@@ -33,7 +33,7 @@ const APPDATA = HTMXAppData()
 # spec (the `.jl` file's last top-level expression — for HTMX.jl
 # those are `h.*` Node values that render directly as HTML), plus a
 # fenced source-code block.
-htmx_card(item::GalleryItem; spec) = h.article(
+htmx_card(item::GalleryItem; spec) = gallery_card(item)(
     h.header(h.h3(h.a(item.title; href="entries/$(item.id)"))),
     isempty(item.description) ? h.span() : h.p(item.description),
     spec,

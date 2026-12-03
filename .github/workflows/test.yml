@@ -3,7 +3,7 @@ on:
   push:
     branches: [master, main, dev]
   pull_request:
-    types: [opened, edited]
+    types: [opened, synchronize, reopened]
 permissions:
   actions: write
   contents: read
@@ -19,18 +19,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        julia-version: ['lts', '1', 'pre']
-        julia-arch: [x64]
+        julia-version: ['1.10', '1', 'pre']
         os: [ubuntu-latest, windows-latest, macOS-latest]
-        exclude:
-          - os: macOS-latest
-            julia-arch: x86
     steps:
-      - uses: actions/checkout@v4
-      - uses: julia-actions/setup-julia@v2
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.julia-version }}
-          arch: ${{ matrix.julia-arch }}
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
+      - name: Install maintained dependency sources
+        # Julia 1.10 ignores [sources]; use the same published repair on every job.
+        run: julia --project=. -e 'using Pkg, TOML; sources = TOML.parsefile("Project.toml")["sources"]; Pkg.add([PackageSpec(; name, url=source["url"], rev=source["rev"]) for (name, source) in sources])'
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1

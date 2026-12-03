@@ -612,7 +612,7 @@ is a space. `md_to_node` reads the break back as a `br`.
     @test to_md(h.p("a", h.br(), h.br(), "b")) == "a\\\n\\\nb\n\n"
     @test to_md(h.p(h.br(), "a")) == "\\\na\n\n"
     @test to_md(h.div("a", h.br(), "b")) == "a\\\nb"
-    @test to_md(h.ul(h.li("a", h.br(), "b"), h.li("c"))) == "- a\\\nb\n- c\n"
+    @test to_md(h.ul(h.li("a", h.br(), "b"), h.li("c"))) == "- a\\\n  b\n- c\n"
     @test to_md(h.blockquote("a", h.br(), "b")) == "> a\\\n> b\n\n"
     @test to_md(h.p("a", h.br(), "\nb")) == "a\\\nb\n\n"
     # a break that ends its paragraph, item or block writes nothing
@@ -1105,7 +1105,7 @@ where it was.
     @test to_md(h.div("intro", h.section(h.p("x")))) == "intro\n\n---\n\nx\n\n\n"
     @test to_md(h.div("see", h.pre(h.code("x=1")))) == "see\n\n```\nx=1\n```\n"
     @test to_md(h.blockquote("a", h.h1("b"))) == "> a\n> \n> # b\n\n"
-    @test to_md(h.ul(h.li(h.p("a")), h.li(h.p("b")))) == "- a\n\n\n- b\n\n\n"
+    @test to_md(h.ul(h.li(h.p("a")), h.li(h.p("b")))) == "- a\n\n- b\n\n"
     @test to_md(h.div("see", h.figure(h.img(src="/a.png", alt="A")))) ==
         "see\n\n::: {}\n\n![](/a.png){alt=\"A\"}\n:::\n\n"
 end
@@ -1238,7 +1238,7 @@ nothing to open (its body writes nothing) writes nothing, its label included.
         (print(io, "\n\n::: {.note}\n"); print(io, "inside\n:::\n"))
     @test to_md(h.details(h.summary("S"), OpensWithNewlines())) == "**S**\n\n::: {.note}\ninside\n:::\n"
     # where a blank line would break the line, a line break sets the label off
-    @test to_md(h.ul(h.li(h.details(h.summary("S"), "B")), h.li("next"))) == "- **S**\\\nB\n- next\n"
+    @test to_md(h.ul(h.li(h.details(h.summary("S"), "B")), h.li("next"))) == "- **S**\\\n  B\n- next\n"
     @test to_md(h.table(h.tr(h.th("h")), h.tr(h.td(h.details(h.summary("S"), "B"))))) ==
         "| h |\n| --- |\n| **S**<br>B |\n\n"
     @test to_md(h.a(h.details(h.summary("S"), "B"); href="/x")) == "[**S**\\\nB](/x)"
@@ -1307,7 +1307,7 @@ Inside content that must stay one paragraph (a link or other inline element, a
 heading, a figure caption, a span), a blank line would end it, so a paragraph
 there is set off by a line break, written as a `<br>` is: a hard break, a space
 in a heading, `<br>` in a table cell, only between content. A paragraph in a
-list item itself is unchanged (todo `0lhoqso`).
+list item is still a paragraph; its continuation is indented under the marker.
 """
 @testitem "markdown - a paragraph inside one-paragraph content is a line break" setup=[HTMXTestHelpers] tags=[:unit, :markdown] begin
     @test to_md(h.a(h.p("SECRET"); href="/x")) == "[SECRET](/x)"
@@ -1320,13 +1320,13 @@ list item itself is unchanged (todo `0lhoqso`).
     @test to_md(h.figure(h.img(src="/a.png", alt="A"), h.figcaption("cap ", h.p("long")))) ==
         "\n\n::: {}\n\n![](/a.png){alt=\"A\"}\n\ncap \\\nlong\n:::\n\n"
     @test to_md(h.figcaption(h.p("a"), h.p("b"))) == "a\\\nb"
-    @test to_md(h.ul(h.li(h.span(h.p("A"), h.p("B"); lang="de")))) == "- [A\\\nB]{lang=\"de\"}\n"
+    @test to_md(h.ul(h.li(h.span(h.p("A"), h.p("B"); lang="de")))) == "- [A\\\n  B]{lang=\"de\"}\n"
     @test to_md(h.table(h.tr(h.th("A")), h.tr(h.td(h.a(h.p("A"), h.p("B"); href="/x"))))) ==
         "| A |\n| --- |\n| [A<br>B](/x) |\n\n"
     # a `<br>` before the paragraph is the same line break, not a second one
     @test to_md(h.a("a", h.br(), h.p("b"); href="/x")) == "[a\\\nb](/x)"
-    # a paragraph directly in a list item or a container is unchanged
-    @test to_md(h.ul(h.li("lead ", h.p("SECRET")))) == "- lead \n\nSECRET\n\n\n"
+    # a paragraph directly in a list item keeps its indented continuation
+    @test to_md(h.ul(h.li("lead ", h.p("SECRET")))) == "- lead \n\n  SECRET\n\n"
     @test to_md(h.div("t", h.p("x"), "u")) == "t\n\nx\n\nu"
 
     # a `markdown_div` span holds its content in one paragraph (snag `markdown-div-spa-e5788bf2`)
@@ -1339,12 +1339,12 @@ list item itself is unchanged (todo `0lhoqso`).
             show(io, m, h.div(x.content))
         end
     secret = Labelled(h.p("SECRET"))
-    @test to_md(h.ul(h.li(secret))) == "- [*lbl*\\\nSECRET]{.x}\n"
+    @test to_md(h.ul(h.li(secret))) == "- [*lbl*\\\n  SECRET]{.x}\n"
     @test to_md(h.a(secret; href="/x")) == "[[*lbl*\\\nSECRET]{.x}](/x)"
     @test to_md(h.h2(secret)) == "## [*lbl* SECRET]{.x}\n"
     @test to_md(h.table(h.thead(h.tr(h.th("A"))), h.tbody(h.tr(h.td(secret))))) ==
         "| A |\n| --- |\n| [*lbl*<br>SECRET]{.x} |\n\n"
-    @test to_md(h.ul(h.li(Labelled([h.p("A"), h.p("B")])))) == "- [*lbl*\\\nA\\\nB]{.x}\n"
+    @test to_md(h.ul(h.li(Labelled([h.p("A"), h.p("B")])))) == "- [*lbl*\\\n  A\\\n  B]{.x}\n"
     @test to_md(h.div("t", secret)) == "t\n\n::: {.x}\n\n*lbl*\n\nSECRET\n\n:::\n\n"
 end
 
@@ -1650,9 +1650,9 @@ end
 
 """
 A non-Node value that prints a node into an `IOContext` around HTMX's stream
-starts a nested render. Its output reaches the stream write by write, as a
-render of plain nodes does, so block boundaries around it are the same whether
-or not the nested tree holds other values.
+renders in that stream's current context. Its output and boundaries match a
+direct render, including when the nested tree holds other values. Whitespace
+text nodes still drop indentation; whitespace a foreign show writes is literal.
 """
 @testitem "markdown - nested render in an IOContext writes as it streams" setup=[HTMXTestHelpers] tags=[:unit, :markdown] begin
     struct InContext
@@ -1669,7 +1669,8 @@ or not the nested tree holds other values.
               (h.div(" ", h.p("s")), h.div(Text(" "), h.p("s"))),
               (h.span("\n", "z"), h.span(Text("\n"), "z")))
     for outer in outers, (plain, other) in inners
-        @test to_md(outer(InContext(other))) == to_md(outer(InContext(plain)))
+        @test to_md(outer(InContext(plain))) == to_md(outer(plain))
+        @test to_md(outer(InContext(other))) == to_md(outer(other))
     end
     @test to_md(h.div(h.div("a"), InContext(h.section(h.p("s"), Text(" t"))), "b")) ==
         "a\n\n---\n\ns\n\n t\nb"
@@ -1716,7 +1717,7 @@ Pandoc readers (a change of bullet character does not split a Pandoc list).
     @test to_md(h.ol(h.li("one"), h.li("two"))) == "1. one\n2. two\n"
     @test to_md(h.ol(start=3)(h.li("c"), h.li("d"))) == "3. c\n4. d\n"
     @test to_md(h.ol(start="7")(h.li("g"))) == "7. g\n"
-    @test to_md(h.ol(h.li(h.p("a")), h.li(h.p("b")))) == "1. a\n\n\n2. b\n\n\n"
+    @test to_md(h.ol(h.li(h.p("a")), h.li(h.p("b")))) == "1. a\n\n2. b\n\n"
     # refused: CommonMark list numbers are 0-999999999, so these starts have no Markdown form
     @test_throws ArgumentError to_md(h.ol(start="x")(h.li("a")))
     @test_throws ArgumentError to_md(h.ol(start=-1)(h.li("a")))
@@ -1730,7 +1731,7 @@ Pandoc readers (a change of bullet character does not split a Pandoc list).
     @test to_md(h.div(h.ul(h.li("a")), h.p("x"), h.ul(h.li("b")))) == "- a\n\nx\n\n- b\n"
     @test to_md(h.div(h.p("x"), h.ul(), h.ul(h.li("b")))) == "x\n\n- b\n"
     # a nested list keeps the outer numbering going
-    @test to_md(h.ol(h.li("a", h.ul(h.li("x"))), h.li("b"))) == "1. a\n\n- x\n\n2. b\n"
+    @test to_md(h.ol(h.li("a", h.ul(h.li("x"))), h.li("b"))) == "1. a\n\n   - x\n2. b\n"
     @test to_md(h.table(h.tr(h.th("x")), h.tr(h.td(h.ol(h.li("a"), h.li("b")))))) ==
         "| x |\n| --- |\n| 1. a<br>2. b |\n\n"
 
@@ -1833,7 +1834,7 @@ the `#` shorthand cannot spell is written `id="…"`.
 
     @test linked(h.h2(id="t")("Title")) == "[go](#t)\n\n## Title {#t}\n"
     @test linked(h.h2(id="t", lang="en")("Title")) == "[go](#t)\n\n::: {lang=\"en\"}\n\n## Title {#t}\n:::\n\n"
-    @test linked(h.ul(h.li(h.h2(id="t")("Title")))) == "[go](#t)\n\n- ## Title {#t}\n\n"
+    @test linked(h.ul(h.li(h.h2(id="t")("Title")))) == "[go](#t)\n\n- ## Title {#t}\n"
     @test linked(h.ul(h.li(h.h2(id="t", lang="en")("Title")))) == "[go](#t)\n\n- []{#t}[## Title]{lang=\"en\"}\n"
     @test to_md(h.div(h.a("a"; href="#a/b"), h.h2(id="a/b")("Drei"))) == "[a](#a/b)\n\n## Drei {id=\"a/b\"}\n"
     @test to_md(h.div(h.a("a"; href="#ü-1.x:y"), h.h2(id="ü-1.x:y")("Ü"))) == "[a](#ü-1.x:y)\n\n## Ü {#ü-1.x:y}\n"
@@ -1847,7 +1848,7 @@ the `#` shorthand cannot spell is written `id="…"`.
     @test linked(h.hr(id="t")) == "[go](#t)[]{#t}\n\n---\n"
     @test linked(h.ul(h.li(id="t")("item"))) == "[go](#t)\n\n- []{#t}item\n"
     @test linked(h.ul(h.li(id="t", lang="en")("item"))) == "[go](#t)\n\n- []{#t}[item]{lang=\"en\"}\n"
-    @test linked(h.ul(h.li(h.div(id="t")(h.p("a"))))) == "[go](#t)\n\n- []{#t}a\n\n\n"
+    @test linked(h.ul(h.li(h.div(id="t")(h.p("a"))))) == "[go](#t)\n\n- []{#t}a\n\n"
     @test linked(h.figure(id="fig-r")(h.img(src="/a.png", alt="A"), h.figcaption(id="t")("Radon"))) ==
         "[go](#t)\n\n::: {#fig-r}\n\n![](/a.png){alt=\"A\"}\n\n[]{#t}Radon\n:::\n\n"
 end

@@ -3,7 +3,7 @@
 # tags: hyperscript, advanced
 
 h.div(
-    h.button("Menu";
+    h.button("Menu",
         _"on click toggle .open on #menu",
         _"on mouseenter add .hover end",
     ),

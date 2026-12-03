@@ -5,9 +5,9 @@ A small, focused Julia package for building HTML — designed for [HTMX](https:/
 - a tag-based builder (`h.div(...)`, `h.button(...)`, …)
 - ergonomic attribute syntax: `hx_get` → `hx-get`, `nothing`/`false` omitted, `true` as `"true"`
 - escape-by-default text children and attribute values, with explicit `Raw(...)` for complete trusted markup or program bytes
-- HTMX [out-of-band swap](https://htmx.org/attributes/hx-swap-oob/) helpers via [`auto`](#converting-arbitrary-julia-values-to-html), including the table-element `<template>` workaround
+- HTMX [out-of-band swap](https://htmx.org/attributes/hx-swap-oob/) helpers via [`auto`](#Converting-arbitrary-Julia-values-to-HTML), including the table-element `<template>` workaround
 - `_"…"` literals for embedding Hyperscript snippets into the `_` attribute
-- two-way HTML ↔ Markdown conversion (`show(io, MIME"text/markdown"(), node)` and [`md_to_node`](#building-html-from-markdown))
+- two-way HTML ↔ Markdown conversion (`show(io, MIME"text/markdown"(), node)` and [`md_to_node`](#Building-HTML-from-Markdown))
 
 The package surface is intentionally tiny — six exports and two MIME renderers. If you want app scaffolding (routes, OOB helpers, app-level state), see [HTMXObjects.jl](https://github.com/nsiccha/HTMXObjects.jl), which builds on top.
 
@@ -35,7 +35,7 @@ sprint(show, MIME"text/markdown"(), node)             # h.* tree → Markdown
 
 ## Building HTML with `h`
 
-`h.tagname(args...; kwargs...)` (preferred) or `h(:tagname, args...; kwargs...)` returns a [`Node`](#the-node-type). Keyword arguments are attributes; positional arguments are children.
+`h.tagname(args...; kwargs...)` (preferred) or `h(:tagname, args...; kwargs...)` returns a [`Node`](#The-Node-type). Keyword arguments are attributes; positional arguments are children.
 
 ```julia
 julia> h.div(class="container")(h.h1("Hello"), h.p("world"))
@@ -145,7 +145,7 @@ Void HTML elements (`<input>`, `<br>`, `<img>`, `<meta>`, `<link>`, …) are ren
 `Node` is HTMX.jl's immutable `tag` / `attrs` / `children` primitive. Useful properties:
 
 - **Renderable** as `text/html` — `show(io, MIME"text/html"(), n)` produces a string ready to send to the browser. Web frameworks like HTMXObjects.jl/Oxygen call this when serializing responses.
-- **Renderable** as `text/markdown` — see [Markdown rendering](#rendering-html-as-markdown).
+- **Renderable** as `text/markdown` — see [Markdown rendering](#Rendering-HTML-as-Markdown).
 - **Callable** — `n(more_children...; more_attrs...)` returns a *new* node with the children appended and the attributes merged.
 - **Inspectable** — `HTMX.tag(n)`, `HTMX.attrs(n)`, and `HTMX.children(n)` expose its plain data fields.
 
@@ -321,12 +321,15 @@ text
 after
 ```
 
-The div starts a paragraph of its own and closes `:::` on a line of its own, wherever the value sits: at top level, among a node's children, inside an `article` or a `figure`. Its attribute block holds an `id`, the space-separated `class` names and any other keyword as `key="value"` (`custom_style="Note"` writes `custom-style="Note"`; `nothing` and `false` leave it out); `lang` also sets the content's language. Where a fence would break the line (inside a link, emphasis or heading, a table cell or a list item) it is a span `[text]{.note}` instead, as HTMX writes an element's own `id` and `lang` there, with a paragraph in it set off by a line break (`"- [*Note:*\\\ntext]{.note}\n"` in a list item), and inside a `<pre>` body the content is written verbatim. `HTMX.markdown_block_context(io)` tells whether a block can start where the `show` writes, for a `show` that writes something else in a span. Neither needs HTMX's Markdown stream type: at top level `markdown_div` starts that stream itself, and a stream wrapped in an `IOContext` is used through the wrapper.
+The div starts a paragraph of its own and closes `:::` on a line of its own, wherever the value sits: at top level, among a node's children, inside an `article` or a `figure`. Its attribute block holds an `id`, the space-separated `class` names and any other keyword as `key="value"` (`custom_style="Note"` writes `custom-style="Note"`; `nothing` and `false` leave it out); `lang` also sets the content's language. Where a fence would break the line (inside a link, emphasis or heading, a table cell or a list item) it is a span `[text]{.note}` instead, as HTMX writes an element's own `id` and `lang` there, with a paragraph in it set off by a line break (`"- [*Note:*\\\n  text]{.note}\n"` in a list item), and inside a `<pre>` body the content is written verbatim. `HTMX.markdown_block_context(io)` tells whether a block can start where the `show` writes, for a `show` that writes something else in a span. Neither needs HTMX's Markdown stream type: at top level `markdown_div` starts that stream itself, and a stream wrapped in an `IOContext` is used through the wrapper.
+
+A foreign `show` may wrap its stream in an `IOContext` before printing nodes. Those nodes retain the active paragraph, list, language, table-cell and linked-id state. New properties override inherited ones for that render; subsequent siblings keep the original properties.
 
 The output targets Pandoc and Quarto, so their documents keep what accessible (tagged) PDF output needs:
 
 - An image's alt text is a Pandoc attribute, `![](src){alt="…"}`. A described image alone in its paragraph (`![alt](src)`) would be a Pandoc implicit figure, which Quarto captions with the description while dropping the image's alt text. GFM and Julia `Markdown` show the attribute as text.
 - An element whose `lang` differs from the enclosing language is written in a Pandoc language scope: a block as a fenced div `::: {lang="en"}`, inline content (and a block inside a list item, table cell, heading or caption) as a span `[…]{lang="en"}`. The `html` element's `lang` is the document language and writes nothing; Quarto takes that from its own `lang:` option.
+- List continuation lines are indented to the content column after the marker. Multiple paragraphs, hard line breaks and nested lists remain inside their item, including content printed by a foreign `show`.
 - An `ol` is numbered from its `start`. A list directly after another list starts after a blank line, and two adjacent lists of the same kind are kept apart by a `<!-- -->` line.
 - An element's `id` is written when an in-page link of the same document points at it (`h.a("T0"; href="#abschnitt-T0")`), so the link resolves when Quarto renders the Markdown (Typst stops on a link to a missing label). Ids nothing links to, such as hx-swap targets, are not written. A block element becomes a fenced div `::: {#id}`, which also carries a changed `lang` (`::: {#id lang="en"}`); a heading writes `## Title {#id}`, and a `section` or `article` puts its id on the heading that opens it (else it is a fenced div). Inline content, an image, a list item, a table cell, row or section, and a block inside a list item, table cell or inline content get an empty anchor span `[]{#id}` in front of them; two anchors in a row are kept apart by a zero-width space, since Typst keeps one label per position. An id outside letters, digits and `_ . : -` is written `{id="…"}`. The links are collected once per top-level `show`, from `<a href="#…">` in the tree, from strings, and from the Markdown of other children; a document assembled from several separate `show` calls does not share them. Quarto numbers a div whose id starts with `fig-`, `tbl-` or `lst-` as a figure, table or listing.
 
