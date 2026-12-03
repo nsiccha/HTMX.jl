@@ -76,32 +76,14 @@ end
 # value is placed by its own output instead (see `_hxml_view_child`).
 _hxml_inline(::AbstractString) = true
 _hxml_inline(n::Node) = _hxml_tag_inline(Val(tag(n)))
-# Unknown tags default to `true` (wrap): an unrecognised inline text tag (time,
-# cite, q, …) recurses to bare text, so grouping keeps that text out of the
-# <view>. Every tag whose _hxml method emits its OWN element is marked `false`
-# (emit direct): the block/view tags AND the inline text tags
-# (span/small/strong/b/em/i/code/a) that render to their own <text>. Wrapping
-# THOSE would collapse several <text> elements into a single flex child — two
-# <span>s must stay two <text> children of the <view> for a row layout to
-# space-between them (the reported kv bug).
+# Unknown tags recurse to bare text and join the run. The view, text, chrome,
+# and dropped-tag mappings below declare placement alongside their renderer;
+# only the remaining special cases need separate placement declarations here.
 _hxml_tag_inline(::Val) = true
-for t in (:div, :main, :body, :section, :article, :nav, :footer, :header, :aside,
-          :details, :figure, :blockquote, :html, :head,
-          :ul, :ol, :li, :dl, :dt, :dd,
-          :table, :thead, :tbody, :tfoot, :tr, :th, :td,
-          :form, :fieldset, :select, :textarea, :input, :button, :option,
-          :img, :hr, :p, :pre, :label, :figcaption, :summary, :title,
-          :h1, :h2, :h3, :h4, :h5, :h6,
-          :span, :small, :strong, :b, :em, :i, :code, :a,
-          :script, :style, :meta, :link, :datalist)
+for t in (:a, :form, :fieldset, :select, :textarea, :input, :button, :option,
+          :img, :hr, :navigator, Symbol("nav-route"), :behavior)
     @eval _hxml_tag_inline(::Val{$(QuoteNode(t))}) = false
 end
-# Navigation containers (Hyperview-native) are standalone — never grouped into a
-# <text> run; they sit at the <doc> level, not inside a <view>. A <behavior> is
-# a direct child of the element it acts on (emitted first), never a text run.
-_hxml_tag_inline(::Val{:navigator}) = false
-_hxml_tag_inline(::Val{Symbol("nav-route")}) = false
-_hxml_tag_inline(::Val{:behavior}) = false
 
 # Emit children into a VIEW context: consecutive inline children are grouped
 # into a single <text> run; standalone (block) children emit directly. This is
@@ -307,21 +289,28 @@ end
 
 # === Section A: direct element maps ===
 
-# Block containers → <view style="<tag>">.
+# Containers, lists and tables → <view style="<tag>">. Table chrome styles
+# "tr" as a row and "th"/"td" as flexed cells. List items are views so their
+# nested lists and blocks stay outside text runs.
 for t in (:div, :main, :body, :section, :article, :nav, :footer, :header, :aside,
-          :details, :figure, :blockquote)
+          :details, :figure, :blockquote, :ul, :ol, :li, :dl, :dd,
+          :table, :thead, :tbody, :tfoot, :tr, :th, :td)
+    @eval _hxml_tag_inline(::Val{$(QuoteNode(t))}) = false
     @eval _hxml(io, m, node::Node, ::Val{$(QuoteNode(t))}) = _hxml_view(io, m, node, $(string(t)))
 end
 # <html>/<head> are page chrome the fragment must not emit — recurse into body.
 for t in (:html, :head)
+    @eval _hxml_tag_inline(::Val{$(QuoteNode(t))}) = false
     @eval _hxml(io, m, node::Node, ::Val{$(QuoteNode(t))}) = _hxml_recurse(io, m, node)
 end
 
 # Text / heading / label tags → <text style="<tag>">. Inline children nest as
 # text runs (h.p(h.small(…), h.code(…)) → nested <text> runs, not flattened).
+# In a view each is its own flex child: adjacent spans must stay separate.
 for t in (:p, :small, :span, :strong, :b, :em, :i, :code, :pre, :label,
-          :figcaption, :summary, :title,
+          :figcaption, :summary, :title, :dt,
           :h1, :h2, :h3, :h4, :h5, :h6)
+    @eval _hxml_tag_inline(::Val{$(QuoteNode(t))}) = false
     @eval _hxml(io, m, node::Node, ::Val{$(QuoteNode(t))}) = _hxml_text(io, m, node, $(string(t)))
 end
 
@@ -329,12 +318,6 @@ end
 # still navigates; an hx-swap/hx-target on the <a> overrides the action.
 _hxml(io, m, node::Node, ::Val{:a}) =
     _hxml_text(io, m, node, "a"; default_action="push", fallback_href=get(attrs(node), :href, nothing))
-
-# Lists: <ul>/<ol> → <view>; each <li> → a <view> row (so nested inline text is
-# wrapped and nested lists/blocks stay valid).
-for t in (:ul, :ol, :li)
-    @eval _hxml(io, m, node::Node, ::Val{$(QuoteNode(t))}) = _hxml_view(io, m, node, $(string(t)))
-end
 
 # <br> → newline within the current text run; <hr> → a styled divider view.
 _hxml(io, m, node::Node, ::Val{:br}) = print(io, "\n")
@@ -346,13 +329,6 @@ _hxml(io, m, node::Node, ::Val{:hr}) = (_hxml_open(io, node, "view"; styleid="hr
 # the enclosing <form> (if any) via the inherited form-submit target.
 _hxml(io, m, node::Node, ::Val{:button}) =
     _hxml_text(io, m, node, "button"; fallback_form=_hxml_form_submit())
-
-# Tables → nested flexbox <view>s (Hyperview has no <table>): the chrome styles
-# "tr" as a row and "th"/"td" as flexed cells. Header click-to-sort is JS
-# (onclick) with no Hyperview equivalent, so cells render statically.
-for t in (:table, :thead, :tbody, :tfoot, :tr, :th, :td)
-    @eval _hxml(io, m, node::Node, ::Val{$(QuoteNode(t))}) = _hxml_view(io, m, node, $(string(t)))
-end
 
 # <img> → self-closing <image source=…> (Hyperview uses `source`, not `src`).
 _hxml(io, m, node::Node, ::Val{:img}) =
@@ -483,14 +459,9 @@ end
 # markdown serializer). <datalist> has no Hyperview counterpart — the paired
 # <input> still renders as a plain field.
 for t in (:script, :style, :meta, :link, :datalist)
+    @eval _hxml_tag_inline(::Val{$(QuoteNode(t))}) = false
     @eval _hxml(io, m, node::Node, ::Val{$(QuoteNode(t))}) = nothing
 end
-
-# Description lists: <dl>/<dd> → <view>, <dt> → a <text> term.
-for t in (:dl, :dd)
-    @eval _hxml(io, m, node::Node, ::Val{$(QuoteNode(t))}) = _hxml_view(io, m, node, $(string(t)))
-end
-_hxml(io, m, node::Node, ::Val{:dt}) = _hxml_text(io, m, node, "dt")
 
 # Embedded external content (iframe/embed/object — e.g. a PDF preview) →
 # <web-view url=…>, Hyperview's in-app browser. src/data → url.
