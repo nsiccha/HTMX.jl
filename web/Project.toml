@@ -16,3 +16,4 @@ Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 
 [compat]
 HTMXObjects = "0.1.222"
+Test = "<0.0.1, 1"
