@@ -2,7 +2,7 @@
 
 julia_version = "1.10.12"
 manifest_format = "2.0"
-project_hash = "ee34e24d201f9676b4c2659b734b18947d29f3ae"
+project_hash = "e5e3fe5cae879d83050dd2d65bc44e0e55fbe54c"
 
 [[deps.ArgTools]]
 uuid = "0dad84c5-d112-42e6-8d28-ef12dabb789f"
@@ -121,6 +121,12 @@ weakdeps = ["Treebars"]
 
     [deps.HTMXObjects.extensions]
     HTMXObjectsTreebarsExt = "Treebars"
+
+[[deps.HTMXWeb]]
+deps = ["Cobweb", "DynamicObjects", "HTMX", "HTMXObjects", "Markdown", "OrderedCollections", "PrecompileTools", "Random", "Test", "TestItemRunner", "Treebars"]
+path = "."
+uuid = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+version = "0.1.0"
 
 [[deps.HTTP]]
 deps = ["Base64", "CodecZlib", "ConcurrentUtilities", "Dates", "ExceptionUnwrapping", "Logging", "LoggingExtras", "MbedTLS", "NetworkOptions", "OpenSSL", "PrecompileTools", "Random", "SimpleBufferStream", "Sockets", "URIs", "UUIDs"]
@@ -393,9 +399,9 @@ uuid = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [[deps.TestItemRunner]]
 deps = ["Pkg", "TOML", "Test", "TestItems", "UUIDs"]
-git-tree-sha1 = "0a4cba9133b1a19fcf6175d0affde1418fc46fa2"
+git-tree-sha1 = "9edf3b25f95dd92da044289a5c13cbdcfa142a77"
 uuid = "f8b46487-2199-4994-9208-9a1283c18c0a"
-version = "1.1.5"
+version = "1.3.2"
 
 [[deps.TestItems]]
 git-tree-sha1 = "42fd9023fef18b9b78c8343a4e2f3813ffbcefcb"
