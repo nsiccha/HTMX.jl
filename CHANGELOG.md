@@ -15,6 +15,10 @@
   and preserve standalone search and version metadata.
 - Update CI actions and the Julia test matrix; prepare Dependabot coverage
   for Julia, npm and Actions on `dev`, replacing CompatHelper.
+- Fix the hyperscript gallery example to pass snippets as children,
+  restoring the gallery and the example's route.
+- Build gallery cards with the shared metadata helper so search and
+  pagination recognize the custom cards.
 
 ## 1.4.5
 
