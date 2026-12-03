@@ -1,7 +1,7 @@
 name = "HTMX"
 uuid = "27f3e1ef-6ef8-44dc-9e9a-2fb23ed44e83"
 authors = ["Nikolas Siccha <nikolassiccha@gmail.com>"]
-version = "1.4.5"
+version = "1.4.6"
 
 [deps]
 Markdown = "d6f4376e-aef5-505a-96c1-9c027394607a"
@@ -15,6 +15,10 @@ PrecompileTools = "1"
 ScopedValues = "1.6"
 TestItemRunner = "1"
 julia = "1.10"
+
+[sources.PrecompileTools]
+url = "https://github.com/nsiccha/PrecompileTools.jl"
+rev = "e1198b45970f68eb507df5088696ce49684c7eff"
 
 [extras]
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"

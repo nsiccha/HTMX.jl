@@ -3,5 +3,24 @@ Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 DocumenterVitepress = "4710194d-e776-4893-9690-8d956a29c365"
 HTMX = "27f3e1ef-6ef8-44dc-9e9a-2fb23ed44e83"
 
+NodeJS = "2bd173c7-0d6d-553b-b6af-13a54713934c"
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
+
 [sources.HTMX]
 path = ".."
+
+[sources.DocumenterVitepress]
+url = "https://github.com/nsiccha/DocumenterVitepress.jl"
+rev = "35f9df9da53662dfc20d7ee2f7dcc0d243e60073"
+
+[sources.NodeJS]
+url = "https://github.com/nsiccha/NodeJS.jl"
+rev = "0d6d10698fac72c61f7094bfbe4b65f67330d84c"
+
+[sources.PrecompileTools]
+url = "https://github.com/nsiccha/PrecompileTools.jl"
+rev = "e1198b45970f68eb507df5088696ce49684c7eff"
+
+[compat]
+DocumenterVitepress = "0.3.14"
+NodeJS = "2.0.2"

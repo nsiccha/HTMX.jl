@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.6
+
+- Markdown nodes printed through an `IOContext` retain the active document's
+  paragraph boundaries, list and table context, and inherited IO properties.
+  Newer context properties override older ones without escaping their scope.
+- Markdown list continuations are indented to the item's content column.
+  Multiple paragraphs, nested lists and hard line breaks stay inside their
+  item, including content written by a foreign `show` method. Items that
+  already end on a new line no longer add a redundant trailing line break.
+- Refresh the app's maintained source pins and the documentation runtime,
+  including the published PrecompileTools repair for Julia 1.10. Migrate
+  documentation to the current VitePress template, repair section links,
+  and preserve standalone search and version metadata.
+- Update CI actions and the Julia test matrix; prepare Dependabot coverage
+  for Julia, npm and Actions on `dev`, replacing CompatHelper.
+
 ## 1.4.5
 
 - Support OrderedCollections 2 alongside major 1, allowing consumers to resolve

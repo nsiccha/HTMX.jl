@@ -76,17 +76,20 @@ _md_label_count(s::_MDStream) = isnothing(s.labels) ? 0 : length(s.labels)
 # whose layout is probed (`_md_has_blocks`).
 function _md_show(io, m, x)
     get(io, :md_verbatim, false) && return _md_emit(_MDStream(io), m, x)
+    stream = _md_stream(io)
+    isnothing(stream) || return _md_redirect(t -> _md_emit(t, m, x), stream, _MDContext(stream.io, io))
     links = Set{String}()
     _md_collect_links!(links, x) ||
-        return _md_emit(_MDStream(io; targets=_MDTargets(links, nothing), placed=!_md_writes_to_stream(io)), m, x)
+        return _md_emit(_MDStream(io; targets=_MDTargets(links, nothing), placed=true), m, x)
     targets = _MDTargets(links, Set{String}())
-    text, ends = _md_render_held(io, m, x, targets)
+    text = _md_render_held(io, m, x, targets)
     found = _md_scan_targets!(Set{String}(), text)
     if any(in(found), targets.met)
         union!(links, found)
-        text, ends = _md_render_held(io, m, x, targets)
+        text = _md_render_held(io, m, x, targets)
     end
-    _md_release(io, text, ends)
+    write(io, text)
+    nothing
 end
 _md_show(io::_MDStream, m, x) = _md_emit(io, m, x)
 _md_emit(s, m, n::Node) = _md_node(s, m, n)
@@ -97,6 +100,69 @@ _md_emit(s, m, xs::AbstractArray) = foreach(x -> _md_child(s, m, x), xs)
 _md_stream(io) = nothing
 _md_stream(s::_MDStream) = s
 _md_stream(io::IOContext) = _md_stream(io.io)
+
+# IOContext(io, context) copies only context's property dictionary. An
+# IOContext around our stream cannot see the dictionary behind that stream,
+# so retain both lookups, with the caller's newer properties taking priority.
+struct _MDContext{T<:IO,C<:IO} <: IO
+    io::T
+    context::C
+end
+Base.get(s::_MDContext, key, default) = get(s.context, key, get(s.io, key, default))
+Base.write(s::_MDContext, b::UInt8) = write(s.io, b)
+Base.unsafe_write(s::_MDContext, p::Ptr{UInt8}, n::UInt) = unsafe_write(s.io, p, n)
+
+# Keep the active rendering state while changing only its destination (for
+# IOContext properties or a list continuation prefix). Writes go directly to
+# the underlying IO, so boundaries are decided once, in the current context.
+function _md_redirect(f, s::_MDStream, io)
+    t = _MDStream(io, ntuple(i -> getfield(s, i + 1), fieldcount(typeof(s)) - 1)...)
+    try
+        f(t)
+    finally
+        for i in 2:fieldcount(typeof(s))
+            setfield!(s, i, getfield(t, i))
+        end
+    end
+end
+
+# Indent every continuation line, including lines a foreign show writes in a
+# single chunk. Blank lines stay blank. Nested items compose these writers,
+# and the marker width accounts for ordered-list numbers with several digits.
+mutable struct _MDIndent{T<:IO} <: IO
+    io::T
+    prefix::String
+    line_start::Bool
+end
+Base.get(s::_MDIndent, key, default) = get(s.io, key, default)
+function Base.write(s::_MDIndent, b::UInt8)
+    if b == UInt8('\n')
+        s.line_start = true
+    elseif s.line_start
+        write(s.io, s.prefix)
+        s.line_start = false
+    end
+    write(s.io, b)
+end
+function Base.unsafe_write(s::_MDIndent, p::Ptr{UInt8}, n::UInt)
+    start = 1
+    while start <= n
+        if s.line_start && unsafe_load(p, start) != UInt8('\n')
+            write(s.io, s.prefix)
+            s.line_start = false
+        end
+        stop = start
+        while stop <= n && unsafe_load(p, stop) != UInt8('\n')
+            stop += 1
+        end
+        newline = stop <= n
+        last = newline ? stop : Int(n)
+        unsafe_write(s.io, p + start - 1, UInt(last - start + 1))
+        s.line_start = newline
+        start = last + 1
+    end
+    n
+end
 
 # The links a tree names itself: the `href`s of its `<a>` nodes and the `](#…)`
 # links in its strings. Returns whether the tree holds a value of another type.
@@ -115,37 +181,12 @@ _md_collect_links!(links, ::Number) = false
 _md_collect_links!(links, x::AbstractString) = (_md_scan_targets!(links, x); false)
 _md_collect_links!(links, x) = true
 
-# Render into a held buffer. Written on to a Markdown stream (a `show` that
-# wraps the stream in an `IOContext` and prints a node into it), the output
-# keeps the boundaries of its writes, so that stream sees the same writes as
-# if it had been streamed and places its block boundaries the same way.
+# Only top-level output is held for link discovery. A nested render writes
+# directly in the active stream's state, including through an IOContext.
 function _md_render_held(io, m, x, targets)
-    if _md_writes_to_stream(io)
-        held = _MDHeld(IOBuffer(), Int[])
-        _md_emit(_MDStream(IOContext(held, io); targets), m, x)
-        String(take!(held.buffer)), held.ends
-    else
-        buffer = IOBuffer()
-        _md_emit(_MDStream(IOContext(buffer, io); targets, placed=true), m, x)
-        String(take!(buffer)), nothing
-    end
-end
-_md_writes_to_stream(io) = !isnothing(_md_stream(io))
-struct _MDHeld <: IO
-    buffer::IOBuffer
-    ends::Vector{Int}  # the output's length after each write
-end
-Base.write(io::_MDHeld, b::UInt8) = (n = write(io.buffer, b); push!(io.ends, position(io.buffer)); n)
-Base.unsafe_write(io::_MDHeld, p::Ptr{UInt8}, n::UInt) =
-    (k = unsafe_write(io.buffer, p, n); push!(io.ends, position(io.buffer)); k)
-_md_release(io, text, ::Nothing) = (write(io, text); nothing)
-function _md_release(io, text, ends::Vector{Int})
-    start = 1
-    GC.@preserve text for stop in ends
-        stop >= start && unsafe_write(io, pointer(text, start), UInt(stop - start + 1))
-        start = stop + 1
-    end
-    nothing
+    buffer = IOBuffer()
+    _md_emit(_MDStream(IOContext(buffer, io); targets, placed=true), m, x)
+    String(take!(buffer))
 end
 
 _md_count_block(s::_MDStream) = (s.blocks += 1; nothing)
@@ -446,7 +487,7 @@ end
 # of them is adjacent to one inside.
 function _md_span(f, s::_MDStream, attrs::AbstractString, lang)
     buf = IOBuffer()
-    t = _MDStream(IOContext(buf, s.io); inline=s.inline + 1, line=s.line, code=s.code,
+    t = _MDStream(_MDContext(buf, s.io); inline=s.inline + 1, line=s.line, code=s.code,
                   item=s.item, lang=something(lang, s.lang), targets=s.targets, probe=s.probe)
     t.anchor = s.anchor
     f(t)
@@ -801,7 +842,7 @@ end
 # anything but blanks and line endings was written.
 function _md_label_layout(s::_MDStream, l::_MDLabel)
     sink = _MDSink(false)
-    probe = _MDStream(IOContext(sink, s.io); lang=l.lang, targets=s.targets, probe=true)
+    probe = _MDStream(_MDContext(sink, s.io); lang=l.lang, targets=s.targets, probe=true)
     _md_recurse(probe, _md_mime, l.summary)
     probe.blocks > 0 ? :blocks : sink.content ? :inline : :none
 end
@@ -877,7 +918,7 @@ end
 # often. It needs no exception, so a value's `show` that catches exceptions
 # cannot hide a block from it.
 function _md_has_blocks(s::_MDStream, m, node)
-    probe = _MDStream(IOContext(devnull, s.io); lang=s.lang, targets=s.targets, probe=true)
+    probe = _MDStream(_MDContext(devnull, s.io); lang=s.lang, targets=s.targets, probe=true)
     _md_recurse(probe, m, node)
     probe.blocks > 0
 end
@@ -905,13 +946,16 @@ _md_inline_break!(s::_MDStream) = (s.newlines == 0 && !s.open && (s.breaks = max
 # A list item's own id and language are an anchor and a span after its marker,
 # so the item stays in its list.
 function _md(io, m, node::Node, ::Val{:li}; id=nothing, lang=nothing)
-    _md_next_list_item(io); _md_block_start(io); _md_open(io, _md_item_marker(io))
-    io.item += 1
-    io.items += 1
-    _md_anchor(io, id)
-    _md_lang_span(t -> _md_recurse(t, m, node), io, lang)
-    io.item -= 1
-    println(io); _md_end_list_item(io)
+    marker = _md_item_marker(io)
+    _md_next_list_item(io); _md_block_start(io); _md_open(io, marker)
+    _md_redirect(io, _MDIndent(io.io, " "^length(marker), false)) do s
+        s.item += 1
+        s.items += 1
+        _md_anchor(s, id)
+        _md_lang_span(t -> _md_recurse(t, m, node), s, lang)
+        s.item -= 1
+        _md_end_line(s); _md_end_list_item(s)
+    end
 end
 # Fence for a <pre> block: CommonMark requires the opening/closing fence to be
 # longer than any backtick run inside, so a body containing its own fenced

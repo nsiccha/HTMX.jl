@@ -1,4 +1,5 @@
 Manifest.toml
+!docs/Manifest.toml
 !web/Manifest.toml
 !web/app/Manifest.toml
 CLAUDE.md

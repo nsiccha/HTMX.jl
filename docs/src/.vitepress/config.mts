@@ -1,20 +1,19 @@
-import { defineConfig } from 'vitepress'
+import { defineConfig, type HeadConfig } from 'vitepress'
 import { tabsMarkdownPlugin } from 'vitepress-plugin-tabs'
-import { mathjaxPlugin } from './mathjax-plugin'
+import { mathjaxPlugin } from './mathjax-plugin.ts'
 import footnote from "markdown-it-footnote";
 import path from 'path'
 
 const mathjax = mathjaxPlugin()
-
-function getBaseRepository(base: string): string {
-  if (!base || base === '/') return '/';
-  const parts = base.split('/').filter(Boolean);
-  return parts.length > 0 ? `/${parts[0]}/` : '/';
-}
+await mathjax.init
 
 const baseTemp = {
   base: 'REPLACE_ME_DOCUMENTER_VITEPRESS',// TODO: replace this in makedocs!
 }
+
+// Empty for standalone builds; deployment writes the shared version list.
+const versionsJs = 'REPLACE_ME_DOCUMENTER_VITEPRESS_VERSIONS_JS'
+const versionsHead: HeadConfig[] = versionsJs ? [['script', { src: versionsJs }]] : []
 
 const navTemp = {
   nav: 'REPLACE_ME_DOCUMENTER_VITEPRESS',
@@ -38,15 +37,14 @@ export default defineConfig({
   ignoreDeadLinks: [/^https?:\/\/localhost(:\d+)?(\/|$)/],
   head: [
     ['link', { rel: 'icon', href: 'REPLACE_ME_DOCUMENTER_VITEPRESS_FAVICON' }],
-    ['script', {src: `${getBaseRepository(baseTemp.base)}versions.js`}],
-    // ['script', {src: '/versions.js'], for custom domains, I guess if deploy_url is available.
+    ...versionsHead,
     ['script', {src: `${baseTemp.base}siteinfo.js`}],
     // HTMX runtime — for inlining live HTMX.jl gallery fragments via
     // `<div hx-get="…" hx-trigger="load">` placeholders. HTMX requests
     // carry HX-Request: true automatically, so the web app's routes
     // return the bare body fragment that drops into the docs page
     // directly.
-    ['script', {src: 'https://cdn.jsdelivr.net/npm/htmx.org@2.0.8/dist/htmx.min.js'}],
+    ['script', {src: 'https://cdn.jsdelivr.net/npm/htmx.org@2.0.11/dist/htmx.min.js'}],
     // Map HTMXObjects' --htmxo-* theme variables to VitePress's
     // brand/state tokens so embedded gallery components match the docs
     // theme automatically. HTMXO defaults remain as fallback.
@@ -78,6 +76,8 @@ export default defineConfig({
   ],
 
   markdown: {
+    // Preserve the case-sensitive anchors Documenter writes.
+    anchor: { slugify: (anchor) => anchor },
     config(md) {
       md.use(tabsMarkdownPlugin);
       md.use(footnote);
@@ -97,7 +97,7 @@ export default defineConfig({
     },
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '../components')
+        '@': path.resolve(import.meta.dirname, '../components')
       }
     },
     server: {
