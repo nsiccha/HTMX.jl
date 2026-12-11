@@ -5,6 +5,9 @@
 
 Convert a markdown string or `Markdown.jl` AST into `h.*` HTML nodes.
 
+Tables preserve alignment and empty-cell spans. Each body row is independent,
+including rows that span the full width of the table.
+
 Code in inline containers becomes `code`; block code becomes `pre > code`,
 including unlabelled fenced and indented blocks. A standalone `Markdown.Code`
 is treated as a block, as in Markdown.jl's HTML renderer.
@@ -85,7 +88,7 @@ _md_to_node(::Markdown.HorizontalRule) = h.hr()
 _md_to_node(t::Markdown.Table) = begin
     align_attr(a::Symbol) = a === :l ? "left" :
                             a === :c ? "center" :
-                            a === :r ? "right" : ""
+                            a === :r ? "right" : nothing
     # MultiMarkdown colspan convention: an empty cell extends the preceding
     # non-empty cell rightward. `| A | B || D |` → B gets colspan=2 and the
     # empty cell is dropped. Leading empties (no preceding non-empty) stay
@@ -102,63 +105,15 @@ _md_to_node(t::Markdown.Table) = begin
         end
         out
     end
-    th_cell(content, a, i, span) = begin
-        kids = _md_inline_to_node.(content)
-        al = align_attr(a)
-        # Only single-column headers are click-to-sort. Spanning headers
-        # (group labels) opt out — HTMXObjects' CSS already sets
-        # `cursor: default` on `th[colspan]`. Guarded onclick so a click
-        # without `sortable_table_js()` loaded is a silent no-op.
-        onclick = span == 1 ? "if(window.sortTable)sortTable($(i-1),this)" : nothing
-        cls     = span == 1 ? "u-pointer" : nothing
-        colspan = span > 1 ? span : nothing
-        h.th(kids; align=(al == "" ? nothing : al), colspan, onclick, class=cls)
-    end
-    td_cell(content, a, span) = begin
-        kids = _md_inline_to_node.(content)
-        al = align_attr(a)
-        colspan = span > 1 ? span : nothing
-        h.td(kids; align=(al == "" ? nothing : al), colspan)
+    function table_row(cell, row)
+        h.tr([cell(_md_inline_to_node.(content);
+                   align=align_attr(get(t.align, idx, :l)),
+                   colspan=span > 1 ? span : nothing)
+              for (content, span, idx) in collapse_empties(row)])
     end
     header, body = t.rows[1], @view t.rows[2:end]
-    n_cols = length(header)
-    # Master/detail auto-pairing. A body row that collapses to one cell of
-    # `colspan=n_cols` (the natural output of `| stuff |||` in an n-col table)
-    # is treated as a detail row and paired with the immediately preceding
-    # primary, emitting matching `tr#row-<key>-<n>` / `tr#detail-<key>-<n>`
-    # ids. HTMXObjects' `sortable_table_js()` already keeps such pairs glued
-    # across sorts. Without that script the ids are inert. Per-table key
-    # (hash of the parsed rows) keeps ids stable and collision-free across
-    # multiple tables on a page. Only the first detail after a primary is
-    # paired — `sortTable` looks up at most one companion per primary;
-    # multi-companion support is a JS-side follow-up.
-    body_collapsed = [collapse_empties(row) for row in body]
-    is_full_span(cells) = length(cells) == 1 && cells[1][2] == n_cols
-    row_ids = Vector{Union{String,Nothing}}(nothing, length(body_collapsed))
-    if n_cols > 1
-        key = string(hash(t.rows), base=16)
-        pair_n = 0
-        last_primary = 0
-        for (i, cells) in enumerate(body_collapsed)
-            if is_full_span(cells)
-                if last_primary != 0 && row_ids[last_primary] === nothing
-                    pair_n += 1
-                    row_ids[last_primary] = "row-$key-$pair_n"
-                    row_ids[i] = "detail-$key-$pair_n"
-                end
-            else
-                last_primary = i
-            end
-        end
-    end
-    tr_for(i, cells) = begin
-        children = [td_cell(c, get(t.align, idx, :l), span) for (c, span, idx) in cells]
-        h.tr(children; id=row_ids[i])
-    end
-    thead = h.thead(h.tr([th_cell(c, get(t.align, idx, :l), idx, span)
-                          for (c, span, idx) in collapse_empties(header)]))
-    tbody = h.tbody([tr_for(i, cells) for (i, cells) in enumerate(body_collapsed)])
-    h.table(thead, tbody; class="htmxo-sortable-table")
+    h.table(h.thead(table_row(h.th, header)),
+            h.tbody([table_row(h.td, row) for row in body]))
 end
 _md_to_node(l::Markdown.LaTeX) = "\$\$$(l.formula)\$\$"
 _md_to_node(x) = string(x)

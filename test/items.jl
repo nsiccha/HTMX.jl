@@ -919,54 +919,54 @@ both lowercase and uppercase `x`, while unchecked items omit `checked`.
 end
 
 """
-MultiMarkdown empty cells extend the preceding cell. Spanning headers opt out
-of click-to-sort behavior, while ordinary headers retain their source column
-index for `sortTable`.
+Empty cells extend the preceding cell. Headers and body cells retain the
+alignment of their first source column, including after a span.
 """
-@testitem "md_to_node - colspan and sortable tables" setup=[HTMXTestHelpers] tags=[:unit, :markdown, :parser, :tables] begin
+@testitem "md_to_node - table spans and alignment" setup=[HTMXTestHelpers] tags=[:unit, :markdown, :parser, :tables] begin
     node = md_to_node(
         "| A | Group | | D |\n" *
-        "|:---|:---:|---:|---|\n" *
-        "| 1 | 2 | | 4 |",
+        "|:---|:---:|:---|---:|\n" *
+        "| | **two** | | `four` |",
     )
     table = only(HTMX.children(node))
     thead, tbody = HTMX.children(table)
     headers = HTMX.children(only(HTMX.children(thead)))
     cells = HTMX.children(only(HTMX.children(tbody)))
 
-    @test HTMX.attrs(table)[:class] == "htmxo-sortable-table"
-    @test length(headers) == 3
-    @test HTMX.attrs(headers[2])[:colspan] == "2"
-    @test !haskey(HTMX.attrs(headers[2]), :onclick)
-    @test !haskey(HTMX.attrs(headers[2]), :class)
-    @test occursin("sortTable(0,this)", HTMX.attrs(headers[1])[:onclick])
-    @test occursin("sortTable(3,this)", HTMX.attrs(headers[3])[:onclick])
-    @test length(cells) == 3
-    @test HTMX.attrs(cells[2])[:colspan] == "2"
+    @test isempty(HTMX.attrs(table))
+    for row in (headers, cells)
+        @test length(row) == 3
+        @test HTMX.attrs(row[1]) == Dict(:align => "left")
+        @test HTMX.attrs(row[2]) == Dict(:align => "center", :colspan => "2")
+        @test HTMX.attrs(row[3]) == Dict(:align => "right")
+    end
+    @test isempty(HTMX.children(cells[1]))
+    @test HTMX.tag(only(HTMX.children(cells[2]))) === :strong
+    @test HTMX.tag(only(HTMX.children(cells[3]))) === :code
 end
 
 """
-A full-width body row is paired with its preceding primary row using matching
-`row-` / `detail-` identifiers, and its sole cell spans the table.
+Full-width rows remain ordinary rows in source order. The same content
+survives HTML, Markdown and HXML rendering.
 """
-@testitem "md_to_node - master detail table rows" setup=[HTMXTestHelpers] tags=[:unit, :markdown, :parser, :tables] begin
+@testitem "md_to_node - full-width rows in every projection" setup=[HTMXTestHelpers] tags=[:unit, :markdown, :parser, :tables] begin
     node = md_to_node(
         "| Name | Value | Status |\n" *
-        "|---|---:|:---:|\n" *
+        "|:---|---:|:---:|\n" *
         "| Alpha | 2 | Ready |\n" *
-        "| detail text |||",
+        "| First note |||\n" *
+        "| Second note |||",
     )
     table = only(HTMX.children(node))
-    tbody = HTMX.children(table)[2]
-    primary, detail = HTMX.children(tbody)
-    primary_id = HTMX.attrs(primary)[:id]
-    detail_id = HTMX.attrs(detail)[:id]
-    detail_cell = only(HTMX.children(detail))
-
-    @test startswith(primary_id, "row-")
-    @test detail_id == replace(primary_id, "row-" => "detail-"; count=1)
-    @test HTMX.attrs(detail_cell)[:colspan] == "3"
-    @test HTMX.children(detail_cell) == ["detail text"]
+    rows = HTMX.children(HTMX.children(table)[2])
+    @test length(rows) == 3
+    @test all(row -> isempty(HTMX.attrs(row)), rows)
+    for row in rows[2:end]
+        @test HTMX.attrs(only(HTMX.children(row)))[:colspan] == "3"
+    end
+    for render in (html, to_md, hxml)
+        @test occursin(r"Alpha.*First note.*Second note"s, render(node))
+    end
 end
 
 """
