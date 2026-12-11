@@ -389,9 +389,15 @@ Supported constructs:
 - Fenced code blocks — `<pre><code>`; with a language → wrapped in `<pre>`
 - Links, images
 - Lists (ordered and unordered), blockquotes
-- Tables — column alignment is preserved as inline `style="text-align:…"`
+- Tables preserve column alignment with `align`. An empty cell after a filled cell extends its `colspan`.
 - Horizontal rules (`---`)
 - LaTeX math — emitted as `$$…$$` strings, suitable for KaTeX/MathJax to pick up downstream
+
+Since HTMX 1.4.8, `md_to_node` renders plain tables. To keep sortable headers
+and pair each row with its first full-width detail row, use
+`HTMXObjects.render_markdown(Markdown.parse(text))` with HTMXObjects 0.1.224
+or later. Load `htmx` or `sortable_table_js` on the page. Parsing first keeps
+Julia's Markdown dialect and its empty-cell spans.
 
 ## A small worked example
 

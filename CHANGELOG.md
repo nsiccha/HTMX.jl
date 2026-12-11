@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.8
+
+- **Breaking behavior change** — `md_to_node` now builds plain tables.
+  It no longer adds sort handlers, pointer and sortable-table classes, or
+  paired row IDs. Column alignment, empty-cell spans and every row are
+  preserved. For interactive tables in Julia's Markdown dialect, use
+  `HTMXObjects.render_markdown(Markdown.parse(text))` with HTMXObjects
+  0.1.224 or later and load `htmx` or `sortable_table_js` on the page.
+
 ## 1.4.7
 
 - `md_to_node` distinguishes inline code from code blocks by their enclosing
