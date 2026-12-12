@@ -2,15 +2,6 @@
 
 const _md_mime = MIME"text/markdown"()
 
-# Fallback: any non-Node value renders as its string representation
-Base.show(io::IO, ::MIME"text/markdown", val) = print(io, string(val))
-
-# Strings pass through as-is
-Base.show(io::IO, ::MIME"text/markdown", val::AbstractString) = print(io, val)
-
-# Arrays: render each element as siblings, the way a node's children render
-Base.show(io::IO, m::MIME"text/markdown", val::AbstractArray) = _md_show(io, m, val)
-
 # Block boundaries. Containers (div, nav, main, ...) mix inline runs and block
 # elements, so a block can follow inline text on the same line
 # (`[link](/)# Title`). Markdown is written through `_MDStream`, which records
@@ -323,6 +314,9 @@ _md_inline_recurse(s::_MDStream, m, node) =
 # Node: dispatch by tag via _md(io, m, node, ::Val{tag}), with the node's own
 # id and language written as its kind places them (see `_md_attrs`)
 Base.show(io::IO, m::MIME"text/markdown", n::Node) = _md_show(io, m, n)
+# Only a node array identifies itself as HTMX content. Mixed groups opt in
+# through a parent node, so ordinary Julia arrays keep their own display.
+Base.show(io::IO, m::MIME"text/markdown", xs::AbstractArray{Node}) = _md_show(io, m, xs)
 function _md_node(s::_MDStream, m, n::Node)
     v = Val(tag(n))
     id, lang = _md_link_id(s, n), _md_lang_change(s, n)
@@ -538,11 +532,11 @@ _md(io, m, node::Node, ::Val) = _md_recurse(io, m, node)
     HTMX.markdown_block(x) -> Bool
 
 Whether a non-`Node` value `x` is a block in Markdown, as a `div` is. Among a
-node's children (or a vector's elements), a block starts on its own line —
+node's children, a block starts on its own line —
 inline text before it is closed as a paragraph — and whatever follows it starts
-a new paragraph. Otherwise `x`'s `show(io, MIME"text/markdown"(), x)` output is
-spliced into the running line, as inline text is. Defaults to `false`; declare
-it for a type whose HTML is a block element, so its siblings do not run into it:
+a new paragraph. Otherwise `x`'s Markdown output (or its string representation
+if it has no Markdown method) joins the running line. The default is `false`.
+Declare a type whose HTML is a block element so its siblings start a new paragraph.
 
 ```julia
 HTMX.markdown_block(::MyCard) = true
@@ -663,12 +657,21 @@ _md_recurse(io, m, node) = for c in children(node)
     _md_found(io) && break
     _md_child(io, m, c)
 end
-# One child among its siblings. Outside a Markdown stream (a `<pre>` body)
-# children are written verbatim.
-_md_child(io, m, c) = show(io, m, c)
+# Keep fallback rendering local to children. A custom Markdown method takes
+# precedence even for an array retained by the three-argument Node constructor.
+_md_value(io, m, c) = applicable(show, io, m, c) ? show(io, m, c) : _md_fallback(io, m, c)
+_md_fallback(io, m, xs::AbstractArray) = _md_show(io, m, xs)
+_md_fallback(io, m, c::AbstractString) = print(io, c)
+_md_fallback(io, m, c) = print(io, string(c))
+
+# Outside a Markdown stream (a `<pre>` body) children are written verbatim.
+_md_child(io, m, c) = _md_value(io, m, c)
 function _md_child(io::_MDStream, m, c)
     c isa AbstractString && _md_indent_text(io, c) && return
-    markdown_block(c) ? (_md_container_start(io); show(io, m, c); _md_container_end(io)) : show(io, m, c)
+    markdown_block(c) || return _md_value(io, m, c)
+    _md_container_start(io)
+    _md_value(io, m, c)
+    _md_container_end(io)
 end
 # Whether text of only blanks would indent the next line. Mid-line it separates
 # the inline content around it and is written; at the start of a line Markdown
