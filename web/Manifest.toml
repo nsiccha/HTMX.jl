@@ -2,7 +2,7 @@
 
 julia_version = "1.10.12"
 manifest_format = "2.0"
-project_hash = "28db1f06a292de244097c35ec1d12f8ea7753c7c"
+project_hash = "17f2c1b35db331e000865ed6a937b7b5cc240c53"
 
 [[deps.ArgTools]]
 uuid = "0dad84c5-d112-42e6-8d28-ef12dabb789f"
@@ -88,11 +88,11 @@ version = "1.4.10"
 
 [[deps.HTMXObjects]]
 deps = ["Base64", "CodecZlib", "CommonMark", "Dates", "DynamicObjects", "FileWatching", "HTMX", "HTTP", "IntervalSets", "JSON", "LazyArtifacts", "LibGit2", "MIMEs", "Markdown", "PrecompileTools", "REPL", "Random", "SHA", "ScopedValues", "Sockets", "Tables"]
-git-tree-sha1 = "45e766343ca7fde95e4a4aa894ad675513d6aad6"
-repo-rev = "3803d43494fab7ebdd739c4d7ab2c0049df95d74"
+git-tree-sha1 = "7685afafe3852f8980ed8bcc1284760d3c293d3f"
+repo-rev = "6dc9e13e325332cfffacc4c59790c1144f31515e"
 repo-url = "https://github.com/nsiccha/HTMXObjects.jl.git"
 uuid = "b12ef442-5798-4353-80f3-9562b03a0cb6"
-version = "0.1.227"
+version = "0.1.273"
 weakdeps = ["Treebars"]
 
     [deps.HTMXObjects.extensions]

@@ -15,4 +15,4 @@ PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 
 [compat]
-HTMXObjects = "0.1.222"
+HTMXObjects = "0.1.272"
