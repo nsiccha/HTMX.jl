@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.9
+
+- `md_to_node` now keeps each leading blank table cell and its column
+  alignment, including in entirely blank rows. Previously, two or more
+  leading blanks merged into one spanning cell. Blanks after a filled
+  cell still extend its span.
+
 ## 1.4.8
 
 - **Breaking behavior change** — `md_to_node` now builds plain tables.

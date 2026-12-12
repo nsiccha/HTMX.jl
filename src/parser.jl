@@ -5,8 +5,9 @@
 
 Convert a markdown string or `Markdown.jl` AST into `h.*` HTML nodes.
 
-Tables preserve alignment and empty-cell spans. Each body row is independent,
-including rows that span the full width of the table.
+Leading empty cells keep their own alignment. After the first filled cell,
+each empty cell extends the preceding filled cell's span. Each body row is
+independent, including rows that span the full width of the table.
 
 Code in inline containers becomes `code`; block code becomes `pre > code`,
 including unlabelled fenced and indented blocks. A standalone `Markdown.Code`
@@ -96,7 +97,7 @@ _md_to_node(t::Markdown.Table) = begin
     function collapse_empties(row)
         out = Tuple{Any, Int, Int}[]  # (content, colspan, first_col_idx)
         for (i, c) in enumerate(row)
-            if isempty(c) && !isempty(out)
+            if isempty(c) && !isempty(out) && !isempty(first(out[end]))
                 (content, span, idx) = out[end]
                 out[end] = (content, span + 1, idx)
             else
