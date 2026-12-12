@@ -389,7 +389,7 @@ Supported constructs:
 - Fenced code blocks — `<pre><code>`; with a language → wrapped in `<pre>`
 - Links, images
 - Lists (ordered and unordered), blockquotes
-- Tables preserve column alignment with `align`. An empty cell after a filled cell extends its `colspan`.
+- Tables preserve column alignment with `align`. Leading blanks stay separate, even in a fully blank row. For example, `| | | 2 |` has three cells. Blanks after a filled cell extend its `colspan`, so `| Detail |||` has one cell spanning three columns.
 - Horizontal rules (`---`)
 - LaTeX math — emitted as `$$…$$` strings, suitable for KaTeX/MathJax to pick up downstream
 

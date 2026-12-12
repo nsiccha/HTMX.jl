@@ -919,7 +919,7 @@ both lowercase and uppercase `x`, while unchecked items omit `checked`.
 end
 
 """
-Empty cells extend the preceding cell. Headers and body cells retain the
+Empty cells extend the preceding filled cell. Headers and body cells retain the
 alignment of their first source column, including after a span.
 """
 @testitem "md_to_node - table spans and alignment" setup=[HTMXTestHelpers] tags=[:unit, :markdown, :parser, :tables] begin
@@ -946,6 +946,35 @@ alignment of their first source column, including after a span.
 end
 
 """
+Every leading blank keeps its column. Check all 124 blank/filled patterns of
+widths two through six as both header and body, including entirely blank rows.
+"""
+@testitem "md_to_node - leading blanks keep their columns" setup=[HTMXTestHelpers] tags=[:unit, :markdown, :parser, :tables] begin
+    align = ["left", "right", "center", "left", "right", "center"]
+    rules = [":---", "---:", ":---:", ":---", "---:", ":---:"]
+    pipe_row(values) = "| " * join(values, " | ") * " |"
+    for width in 2:6, mask in 0:(2^width - 1)
+        values = [iszero(mask & (1 << (i - 1))) ? "" : string(i) for i in 1:width]
+        row = pipe_row(values)
+        table = only(HTMX.children(md_to_node(join([row, pipe_row(rules[1:width]), row], "\n"))))
+        # A filled cell spans up to the next filled column or the end of the row.
+        filled = findall(!isempty, values)
+        starts = isempty(filled) ? collect(1:width) : vcat(1:(first(filled) - 1), filled)
+        spans = diff(vcat(starts, width + 1))
+        expected = [(values[i], align[i], span == 1 ? nothing : string(span))
+                    for (i, span) in zip(starts, spans)]
+        sections = HTMX.children(table)
+        @test [HTMX.tag(s) for s in sections] == [:thead, :tbody]
+        for (section, cell_tag) in zip(sections, (:th, :td))
+            cells = HTMX.children(only(HTMX.children(section)))
+            @test all(c -> HTMX.tag(c) === cell_tag, cells)
+            @test [(join(HTMX.children(c)), HTMX.attrs(c)[:align],
+                    get(HTMX.attrs(c), :colspan, nothing)) for c in cells] == expected
+        end
+    end
+end
+
+"""
 Full-width rows remain ordinary rows in source order. The same content
 survives HTML, Markdown and HXML rendering.
 """
@@ -954,14 +983,18 @@ survives HTML, Markdown and HXML rendering.
         "| Name | Value | Status |\n" *
         "|:---|---:|:---:|\n" *
         "| Alpha | 2 | Ready |\n" *
+        "| | | |\n" *
         "| First note |||\n" *
         "| Second note |||",
     )
     table = only(HTMX.children(node))
     rows = HTMX.children(HTMX.children(table)[2])
-    @test length(rows) == 3
+    @test length(rows) == 4
     @test all(row -> isempty(HTMX.attrs(row)), rows)
-    for row in rows[2:end]
+    @test html(rows[2]) == "<tr><td align=\"left\"></td><td align=\"right\"></td><td align=\"center\"></td></tr>"
+    @test hxml(rows[2]) == "<view style=\"tr\">" * repeat("<view style=\"td\"></view>", 3) * "</view>"
+    @test occursin("|  |  |  |\n| First note |  |  |", to_md(node))
+    for row in rows[3:end]
         @test HTMX.attrs(only(HTMX.children(row)))[:colspan] == "3"
     end
     for render in (html, to_md, hxml)
