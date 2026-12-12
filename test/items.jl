@@ -8,6 +8,9 @@ using TestItemRunner
     html(node) = repr("text/html", node)
     to_md(node) = repr("text/markdown", node)
     hxml(node) = repr("application/vnd.hyperview+xml", node)
+    # Foreign renderers write their own text and delegate Markdown content.
+    write_md(io, m, text::AbstractString) = print(io, text)
+    write_md(io, m, content) = show(io, m, content)
 
     # Minimal dependency-free XML well-formedness check: start tags are
     # balanced and properly nested.
@@ -575,6 +578,38 @@ end
 # ================================================================
 # Markdown rendering (Node -> text/markdown via _md dispatch)
 # ================================================================
+
+"""
+Loading HTMX leaves ordinary Julia data to the display system. A documentation
+builder must never choose HTMX's sibling rendering for a numeric vector.
+"""
+@testitem "markdown - only nodes and node arrays opt into display" setup=[HTMXTestHelpers] tags=[:unit, :markdown] begin
+    struct Plain end
+    Base.show(io::IO, ::Plain) = print(io, "plain")
+
+    m = MIME"text/markdown"()
+    mixed = Any["lead ", h.strong("bold"), " ", 2.5]
+    for data in ([1.25, 2.5], [1 2; 3 4], ["ab", "cd"], mixed, Any[h.p("x")],
+                 3.14, "value", (; draw=[1.25, 2.5]), Plain())
+        @test !showable(m, data)
+        @test !applicable(show, IOBuffer(), m, data)
+    end
+    nodes = [h.div("a"), h.div("b")]
+    @test showable(m, first(nodes))
+    @test showable(m, nodes)
+    @test to_md(reshape(nodes, 1, 2)) == "a\n\nb"
+    @test to_md(h.div(mixed)) == "lead **bold** 2.5"
+    @test to_md(h.div(Plain(), " ", 2.5)) == "plain 2.5"
+
+    # Rebuilding a node from its fields can leave arrays unflattened.
+    @test to_md(Node(:div, Dict(), Any[mixed])) == "lead **bold** 2.5"
+    @test to_md(Node(:pre, Dict(), Any[Any["x = ", 2.5]])) == "```\nx = 2.5\n```\n"
+    struct CustomVector <: AbstractVector{String} end
+    Base.size(::CustomVector) = (1,)
+    Base.getindex(::CustomVector, i::Int) = "element"
+    Base.show(io::IO, ::MIME"text/markdown", ::CustomVector) = print(io, "custom")
+    @test to_md(Node(:div, Dict(), Any[CustomVector()])) == "custom"
+end
 
 """
 Inline formatting tags (`strong`/`b`, `em`/`i`, `code`, `a`) render to their
@@ -1242,7 +1277,7 @@ since those are Markdown.
     @test to_md(h.div(h.p("Prose."), "\t", h.p("After."))) == "Prose.\n\nAfter.\n\n"
     @test to_md(h.ul(h.li("a"), "    ", h.li("b"))) == "- a\n- b\n"
     @test to_md(h.div(" ", h.h2("H"))) == "## H\n"
-    @test to_md([h.p("x"), " ", h.h2("H")]) == "x\n\n## H\n"
+    @test to_md(h.div([h.p("x"), " ", h.h2("H")])) == "x\n\n## H\n"
     @test to_md(h.blockquote(h.p("a"), "    ", h.p("b"))) == "> a\n> \n> b\n\n"
 
     # mid-line: a separator
@@ -1474,8 +1509,8 @@ end
 
 """
 A non-`Node` child is spliced into the running line unless its type declares
-`HTMX.markdown_block`, which delimits it like a `div` among a node's children
-or a vector's elements; inside a link it stays inline.
+`HTMX.markdown_block`, which delimits it like a `div` among a node's children.
+Inside a link it stays inline.
 """
 @testitem "markdown - markdown_block delimits non-Node children" setup=[HTMXTestHelpers] tags=[:unit, :markdown] begin
     struct InlineThing end
@@ -1488,7 +1523,7 @@ or a vector's elements; inside a link it stays inline.
     @test to_md(h.div(InlineThing(), InlineThing())) == "[i][i]"
     @test to_md(h.div(BlockThing(), BlockThing())) == "**A:** 1\n\n**A:** 1"
     @test to_md(h.div("lead", BlockThing(), "tail")) == "lead\n\n**A:** 1\n\ntail"
-    @test to_md([BlockThing(), BlockThing()]) == "**A:** 1\n\n**A:** 1"
+    @test to_md(h.div([BlockThing(), BlockThing()])) == "**A:** 1\n\n**A:** 1"
     @test to_md(h.a(href="/")(BlockThing(), "x")) == "[**A:** 1x](/)"
 end
 
@@ -1508,7 +1543,7 @@ where it is written.
     end
     function Base.show(io::IO, m::MIME"text/markdown", x::Counted)
         x.calls[] += 1
-        show(io, m, x.content)
+        write_md(io, m, x.content)
     end
     calls = Ref(0)
     wrapped = Counted(calls, h.a("go"; href="#t"))
@@ -1621,7 +1656,7 @@ renders once and does not recurse (snag `markdown-deferre-172dda7c`).
         content
     end
     Base.show(io::IO, m::MIME"text/markdown", x::SelfWrap) = io isa HTMX._MDStream ?
-        (print(io, "["); show(io, m, x.content); print(io, "]")) : show(io, m, h.div(x))
+        (print(io, "["); write_md(io, m, x.content); print(io, "]")) : show(io, m, h.div(x))
     @test to_md(SelfWrap("a")) == "[a]"
     @test to_md(h.div(SelfWrap("a"))) == "[a]"
     @test to_md(h.p("x ", SelfWrap(h.em("a")))) == "x [*a*]\n\n"
@@ -1660,7 +1695,7 @@ tells which applies.
     Base.show(io::IO, m::MIME"text/markdown", x::Note) =
         HTMX.markdown_div(io; x.kw...) do io
             CALLS[] += 1
-            show(io, m, x.content)
+            write_md(io, m, x.content)
         end
     calls(x) = (CALLS[] = 0; out = to_md(x); (out, CALLS[]))
 

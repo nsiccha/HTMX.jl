@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.10
+
+- **Breaking behavior change** — HTMX now provides Markdown display only
+  for `Node` and `AbstractArray{Node}`. Loading HTMX no longer makes a
+  documentation builder display `[1.25, 2.5]` as `1.252.5`. Wrap mixed
+  siblings in `h.div(xs)` before rendering. In custom Markdown methods,
+  use `print(io, text)` for raw text and `show(io, m, node)` for nodes.
+
 ## 1.4.9
 
 - `md_to_node` now keeps each leading blank table cell and its column

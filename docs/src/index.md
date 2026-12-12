@@ -242,6 +242,19 @@ This is an easy thing to forget — that's why it's automatic.
 
 ### Rendering HTML as Markdown
 
+HTMX provides Markdown display for a `Node` and for arrays with element type
+`Node`. Ordinary Julia data keeps its usual display. To render mixed children
+as siblings, wrap them in `h.div(xs)`. Use the same wrapper for a `Vector{Any}`
+even when all its entries are nodes.
+
+```julia
+repr("text/markdown", [h.div("a"), h.div("b")])  # "a\n\nb"
+xs = Any["lead ", h.strong("bold"), " ", 2.5]
+repr("text/markdown", h.div(xs))                 # "lead **bold** 2.5"
+```
+
+For a complete article, the renderer walks the node tree and formats each tag.
+
 ```julia
 node = h.article(
     h.header("Notes"),
@@ -285,7 +298,11 @@ Every block element starts on its own line: inline text before it inside a conta
 
 A block container (`div`, `nav`, `dl`, …) is a paragraph boundary, as in HTML: `h.div(h.div("one"), h.div("two"))` renders `"one\n\ntwo"`, not `"onetwo"`. It adds no blank line at the end of the output. Inside content that must stay one paragraph — the text of a link or other inline element, a heading, a figure caption — containers stay transparent, so `h.a(h.div("card"), h.div("sub"))` is still one link. A paragraph there, where a blank line would end that content, is set off by a line break, written as a `<br>` is: `h.a(h.p("Title"), h.p("Subtitle"); href="/x")` renders `"[Title\\\nSubtitle](/x)"`, a heading gets a space instead and a table cell `<br>`.
 
-A child that is not a `Node` is written with its own `show(io, MIME"text/markdown"(), x)` and spliced into the running line. If its HTML is a block element, declare it so its siblings do not run into it:
+HTMX uses a child's own `show(io, MIME"text/markdown"(), x)` when available.
+Plain text and numbers join the running line as text. In a custom Markdown
+method, use `print(io, text)` for raw text and delegate to `show` for nodes.
+If the child's HTML is a block element, declare it so its siblings start a
+new paragraph.
 
 ```julia
 HTMX.markdown_block(::MyCard) = true   # delimited like a div
