@@ -10,6 +10,7 @@ PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 ScopedValues = "7e506255-f358-4e82-b7e4-beb19740aa63"
 
 [compat]
+Markdown = "1.10"
 OrderedCollections = "1, 2"
 PrecompileTools = "1"
 ScopedValues = "1.6"
