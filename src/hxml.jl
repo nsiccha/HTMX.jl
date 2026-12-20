@@ -45,16 +45,20 @@ const _XML_ESCAPE_PAIRS = ('&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => 
 _xml_escape(x::AbstractString) = replace(x, _XML_ESCAPE_PAIRS...)
 _xml_escape(io::IO, x::AbstractString) = _escape(io, x, _XML_ESCAPE_PAIRS)
 
-# Entry points (mirror the text/markdown block above).
-# Fallback: any non-Node value renders as its XML-escaped string form.
-Base.show(io::IO, ::MIME"application/vnd.hyperview+xml", val) = _xml_escape(io, string(val))
-Base.show(io::IO, ::MIME"application/vnd.hyperview+xml", val::AbstractString) = _xml_escape(io, val)
+# Only HTMX content opts into HXML display. Raw is trusted HTML, so it
+# still needs XML escaping here.
+Base.show(io::IO, ::MIME"application/vnd.hyperview+xml", raw::Raw) = _xml_escape(io, String(raw))
 # Hyperscript is browser-side JS — meaningless to a native client, so drop it.
 Base.show(io::IO, ::MIME"application/vnd.hyperview+xml", ::HyperscriptString) = nothing
-# Arrays: render each element.
-Base.show(io::IO, m::MIME"application/vnd.hyperview+xml", val::AbstractArray) = foreach(v -> show(io, m, v), val)
+Base.show(io::IO, m::MIME"application/vnd.hyperview+xml", xs::AbstractArray{Node}) =
+    foreach(x -> show(io, m, x), xs)
 # Node: dispatch by tag via _hxml(io, m, node, ::Val{tag}).
 Base.show(io::IO, m::MIME"application/vnd.hyperview+xml", n::Node) = _hxml(io, m, n, Val(tag(n)))
+
+_child_fallback(io, m::MIME"application/vnd.hyperview+xml", xs::AbstractArray) =
+    foreach(x -> _show_child(io, m, x), xs)
+_child_fallback(io, ::MIME"application/vnd.hyperview+xml", c::AbstractString) = _xml_escape(io, c)
+_child_fallback(io, ::MIME"application/vnd.hyperview+xml", c) = _xml_escape(io, string(c))
 
 # Default: recurse transparently (unknown tags fall here, like _md's default).
 _hxml(io, m, node::Node, ::Val) = _hxml_recurse(io, m, node)
@@ -62,7 +66,7 @@ _hxml(io, m, node::Node, ::Val) = _hxml_recurse(io, m, node)
 # Recurse into children as if the node were transparent (text-context: children
 # nest directly). HyperscriptString children are skipped (browser-only JS).
 _hxml_recurse(io, m, node) = for c in children(node)
-    c isa HyperscriptString || show(io, m, c)
+    _show_child(io, m, c)
 end
 
 # --- element emit helpers ---
@@ -89,18 +93,21 @@ end
 # into a single <text> run; standalone (block) children emit directly. This is
 # what keeps bare text out of <view> (which Hyperview does not render).
 function _hxml_view_children(io, m, node)
-    run = false
-    for c in children(node)
+    run = _hxml_view_items(io, m, children(node), false)
+    run && print(io, "</text>")
+end
+function _hxml_view_items(io, m, xs, run)
+    for c in xs
         run = _hxml_view_child(io, m, c, run)
     end
-    run && print(io, "</text>")
+    run
 end
 
 # Write one view child. `run` says whether a <text> run is open before it; the
 # result says whether one is open after it.
 _hxml_view_child(io, m, ::HyperscriptString, run) = run
 _hxml_view_child(io, m, c::Union{AbstractString,Node}, run) =
-    (run = _hxml_run(io, run, _hxml_inline(c)); show(io, m, c); run)
+    (run = _hxml_run(io, run, _hxml_inline(c)); _show_child(io, m, c); run)
 # Any other value (an app's wrapper type, a number, `Raw`) is placed by its own
 # output, so a wrapper that writes a Node's HXML sits exactly where that Node
 # would. Text output is XML-escaped and never holds a literal `<`, so output
@@ -108,7 +115,11 @@ _hxml_view_child(io, m, c::Union{AbstractString,Node}, run) =
 # else is text and joins the run. Empty output writes nothing and leaves the run
 # as it was.
 function _hxml_view_child(io, m, c, run)
-    s = sprint(show, m, c; context=io)
+    # A retained array can mix text and standalone elements. Place each
+    # child as usual unless the array supplies its own HXML representation.
+    c isa AbstractArray && !applicable(show, io, m, c) &&
+        return _hxml_view_items(io, m, c, run)
+    s = sprint(_show_child, m, c; context=io)
     isempty(s) && return run
     run = _hxml_run(io, run, !_hxml_markup(strip(s)))
     print(io, s)

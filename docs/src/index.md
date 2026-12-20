@@ -146,8 +146,16 @@ Void HTML elements (`<input>`, `<br>`, `<img>`, `<meta>`, `<link>`, …) are ren
 
 - **Renderable** as `text/html` — `show(io, MIME"text/html"(), n)` produces a string ready to send to the browser. Web frameworks like HTMXObjects.jl/Oxygen call this when serializing responses.
 - **Renderable** as `text/markdown` — see [Markdown rendering](#Rendering-HTML-as-Markdown).
+- **Renderable** as Hyperview XML — `repr("application/vnd.hyperview+xml", h.p("A & B"))` returns the fragment `<text style="p">A &amp; B</text>`.
 - **Callable** — `n(more_children...; more_attrs...)` returns a *new* node with the children appended and the attributes merged.
 - **Inspectable** — `HTMX.tag(n)`, `HTMX.attrs(n)`, and `HTMX.children(n)` expose its plain data fields.
+
+For several Hyperview fragments, render an array with element type `Node`.
+Wrap mixed siblings in `h.div(xs)` or use `h.span(text)` for inline text.
+HTMX escapes ordinary children, including numbers and `Raw` HTML. A child's
+own `show(io, MIME"application/vnd.hyperview+xml"(), child)` method can supply
+XML directly. Julia passes a top-level string through `repr` unchanged, so
+put text in a node when it needs escaping.
 
 ## Embedding Hyperscript with `_"…"`
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.11
+
+- **Breaking behavior change** — HTMX no longer advertises Hyperview XML
+  display for arbitrary Julia values. Numeric arrays such as `[1.25, 2.5]`
+  previously rendered as `1.252.5`. Render a `Node` or an array with element
+  type `Node` directly. Wrap mixed siblings in `h.div(xs)` and inline text in
+  `h.span(text)` to retain XML escaping. Custom HXML methods still take
+  precedence over child fallback rendering.
+
 ## 1.4.10
 
 - **Breaking behavior change** — HTMX now provides Markdown display only
