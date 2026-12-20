@@ -204,6 +204,11 @@ Base.String(raw::Raw) = raw.html
 Base.print(io::IO, raw::Raw) = print(io, raw.html)
 Base.show(io::IO, ::MIME"text/html", raw::Raw) = print(io, raw.html)
 
+# Markdown and HXML can render ordinary values inside a node without
+# advertising that format for the values themselves. A child's own method
+# takes precedence, including for arrays retained by the exact-parts constructor.
+_show_child(io, m, c) = applicable(show, io, m, c) ? show(io, m, c) : _child_fallback(io, m, c)
+
 """
     Node(tag, children...; attributes...)
 

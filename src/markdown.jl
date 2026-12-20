@@ -657,20 +657,17 @@ _md_recurse(io, m, node) = for c in children(node)
     _md_found(io) && break
     _md_child(io, m, c)
 end
-# Keep fallback rendering local to children. A custom Markdown method takes
-# precedence even for an array retained by the three-argument Node constructor.
-_md_value(io, m, c) = applicable(show, io, m, c) ? show(io, m, c) : _md_fallback(io, m, c)
-_md_fallback(io, m, xs::AbstractArray) = _md_show(io, m, xs)
-_md_fallback(io, m, c::AbstractString) = print(io, c)
-_md_fallback(io, m, c) = print(io, string(c))
+_child_fallback(io, m::MIME"text/markdown", xs::AbstractArray) = _md_show(io, m, xs)
+_child_fallback(io, ::MIME"text/markdown", c::AbstractString) = print(io, c)
+_child_fallback(io, ::MIME"text/markdown", c) = print(io, string(c))
 
 # Outside a Markdown stream (a `<pre>` body) children are written verbatim.
-_md_child(io, m, c) = _md_value(io, m, c)
+_md_child(io, m, c) = _show_child(io, m, c)
 function _md_child(io::_MDStream, m, c)
     c isa AbstractString && _md_indent_text(io, c) && return
-    markdown_block(c) || return _md_value(io, m, c)
+    markdown_block(c) || return _show_child(io, m, c)
     _md_container_start(io)
-    _md_value(io, m, c)
+    _show_child(io, m, c)
     _md_container_end(io)
 end
 # Whether text of only blanks would indent the next line. Mid-line it separates

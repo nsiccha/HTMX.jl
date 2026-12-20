@@ -580,35 +580,53 @@ end
 # ================================================================
 
 """
-Loading HTMX leaves ordinary Julia data to the display system. A documentation
-builder must never choose HTMX's sibling rendering for a numeric vector.
+Loading HTMX leaves ordinary Julia data to the display system. A MIME consumer
+must never choose HTMX's sibling rendering for a numeric vector.
 """
-@testitem "markdown - only nodes and node arrays opt into display" setup=[HTMXTestHelpers] tags=[:unit, :markdown] begin
+@testitem "Markdown and HXML - display scope and child methods" setup=[HTMXTestHelpers] tags=[:unit, :markdown, :hxml, :mime] begin
     struct Plain end
     Base.show(io::IO, ::Plain) = print(io, "plain")
 
-    m = MIME"text/markdown"()
-    mixed = Any["lead ", h.strong("bold"), " ", 2.5]
-    for data in ([1.25, 2.5], [1 2; 3 4], ["ab", "cd"], mixed, Any[h.p("x")],
-                 3.14, "value", (; draw=[1.25, 2.5]), Plain())
-        @test !showable(m, data)
-        @test !applicable(show, IOBuffer(), m, data)
-    end
-    nodes = [h.div("a"), h.div("b")]
-    @test showable(m, first(nodes))
-    @test showable(m, nodes)
-    @test to_md(reshape(nodes, 1, 2)) == "a\n\nb"
-    @test to_md(h.div(mixed)) == "lead **bold** 2.5"
-    @test to_md(h.div(Plain(), " ", 2.5)) == "plain 2.5"
-
-    # Rebuilding a node from its fields can leave arrays unflattened.
-    @test to_md(Node(:div, Dict(), Any[mixed])) == "lead **bold** 2.5"
-    @test to_md(Node(:pre, Dict(), Any[Any["x = ", 2.5]])) == "```\nx = 2.5\n```\n"
     struct CustomVector <: AbstractVector{String} end
     Base.size(::CustomVector) = (1,)
     Base.getindex(::CustomVector, i::Int) = "element"
     Base.show(io::IO, ::MIME"text/markdown", ::CustomVector) = print(io, "custom")
-    @test to_md(Node(:div, Dict(), Any[CustomVector()])) == "custom"
+    Base.show(io::IO, ::MIME"application/vnd.hyperview+xml", ::CustomVector) =
+        print(io, "<text>custom</text>")
+
+    function check_display()
+        mixed = Any["lead ", h.strong("bold"), " ", 2.5]
+        nodes = [h.div("a"), h.div("b")]
+        for m in (MIME"text/markdown"(), MIME"application/vnd.hyperview+xml"())
+            for data in ([1.25, 2.5], [1 2; 3 4], ["ab", "cd"], mixed, Any[h.p("x")],
+                         3.14, "value", (; draw=[1.25, 2.5]), Plain())
+                @test !showable(m, data)
+                @test !applicable(show, IOBuffer(), m, data)
+            end
+            @test_throws MethodError repr(m, [1.25, 2.5])
+            @test showable(m, first(nodes))
+            @test showable(m, nodes)
+        end
+        @test to_md(reshape(nodes, 1, 2)) == "a\n\nb"
+        @test hxml(reshape(nodes, 1, 2)) == join(hxml.(nodes))
+        @test to_md(h.div(mixed)) == "lead **bold** 2.5"
+        @test to_md(h.div(Plain(), " ", 2.5)) == "plain 2.5"
+        @test hxml(h.p(Plain(), " & ", 2.5)) == "<text style=\"p\">plain &amp; 2.5</text>"
+        @test hxml(Raw("<&>")) == "&lt;&amp;&gt;"
+
+        # Rebuilding a node from its fields can leave arrays unflattened.
+        retained = Node(:div, Dict(), Any[mixed])
+        @test to_md(retained) == "lead **bold** 2.5"
+        @test hxml(retained) == hxml(h.div(mixed))
+        @test to_md(Node(:pre, Dict(), Any[Any["x = ", 2.5]])) == "```\nx = 2.5\n```\n"
+        @test hxml(Node(:p, Dict(), Any[Any["x < ", 2.5]])) == "<text style=\"p\">x &lt; 2.5</text>"
+        custom = Node(:div, Dict(), Any[CustomVector()])
+        @test to_md(custom) == "custom"
+        @test hxml(custom) == "<view style=\"div\"><text>custom</text></view>"
+        @test hxml(Node(:p, Dict(), Any[CustomVector()])) ==
+            "<text style=\"p\"><text>custom</text></text>"
+    end
+    check_display()
 end
 
 """
