@@ -29,18 +29,22 @@ end
 
 const APPDATA = HTMXAppData()
 
-# Default gallery card: title heading + description + the rendered
-# spec (the `.jl` file's last top-level expression — for HTMX.jl
-# those are `h.*` Node values that render directly as HTML), plus a
-# fenced source-code block.
-htmx_card(item::GalleryItem; spec) = gallery_card(item)(
-    h.header(h.h3(h.a(item.title; href="entries/$(item.id)"))),
+# Both routes use the same read-only children. Load them before registering
+# routes: including an example containing a comprehension on every request
+# would define a fresh anonymous function each time.
+const GALLERY_BODIES = Dict{String,Tuple}()
+load_gallery_body(item::GalleryItem) = (
     isempty(item.description) ? h.span() : h.p(item.description),
-    spec,
+    Base.include(@__MODULE__, item.path),
     h.details(
         h.summary("Source"),
         h.pre(h.code(item.code_string; class="language-julia")),
     ),
+)
+
+htmx_card(item::GalleryItem) = gallery_card(item)(
+    h.header(h.h3(h.a(item.title; href="entries/$(item.id)"))),
+    GALLERY_BODIES[item.id],
 )
 
 @htmx struct AppContext
@@ -78,19 +82,9 @@ htmx_card(item::GalleryItem; spec) = gallery_card(item)(
     # Per-id route: each gallery card links here for a single-item view.
     @include entries(id::String) = begin
         item = find_item(__parent__.__appdata__.gallery, id)
-        spec = isnothing(item) ? h.span() : Base.include(@__MODULE__, item.path)
-
         @get index() = isnothing(item) ?
             h.article("No item with id $(id)") :
-            h.article(
-                h.header(h.h2(item.title)),
-                isempty(item.description) ? h.span() : h.p(item.description),
-                spec,
-                h.details(
-                    h.summary("Source"),
-                    h.pre(h.code(item.code_string; class="language-julia")),
-                ),
-            )
+            h.article(h.header(h.h2(item.title)), GALLERY_BODIES[item.id])
     end
 
     @get gallery() = h.div(; data_layout="wide")(
@@ -99,8 +93,7 @@ htmx_card(item::GalleryItem; spec) = gallery_card(item)(
         gallery_grid(
             __appdata__.gallery.items;
             section_titles = __appdata__.gallery.section_titles,
-            card_renderer  = item -> htmx_card(item;
-                spec = Base.include(@__MODULE__, item.path)),
+            card_renderer  = htmx_card,
         ),
     )
 
@@ -135,6 +128,9 @@ htmx_card(item::GalleryItem; spec) = gallery_card(item)(
 end
 
 function __init__()
+    for item in APPDATA.gallery.items
+        GALLERY_BODIES[item.id] = load_gallery_body(item)
+    end
     route!(AppContext())
 end
 
