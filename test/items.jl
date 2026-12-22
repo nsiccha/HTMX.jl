@@ -903,6 +903,68 @@ multi-line text, a hard line break) folds into `<br>`, and `|` is escaped as
 end
 
 """
+A Markdown table marks each column's alignment on the rule under its header,
+which stays as long as an unmarked one: Pandoc takes column widths from it. The
+body cells decide when they agree, the header when they state nothing.
+"""
+@testitem "markdown - tables mark the alignment of their columns" setup=[HTMXTestHelpers] tags=[:unit, :markdown, :tables] begin
+    rule(t) = split(to_md(t), '\n')[2]
+    column(head, cells...) = rule(h.table(h.thead(h.tr(head)), h.tbody((h.tr(c) for c in cells)...)))
+    right(x) = h.td(x; align="right")
+    # Each spelling HTML has, the style over the attribute.
+    @test column(h.th("a"), h.td("1"; align="left")) == "| :-- |"
+    @test column(h.th("a"), h.td("1"; align="CENTER")) == "| :-: |"
+    @test column(h.th("a"), h.td("1"; style="color: red; Text-Align : right;")) == "| --: |"
+    @test column(h.th("a"), h.td("1"; style="text-align:left", align="right")) == "| :-- |"
+    # Values with no Markdown mark, and properties that only look alike.
+    for cell in (h.td("1"; align="justify"), h.td("1"; style="text-align-last: right"), h.td("1"; style="x-text-align: right"))
+        @test column(h.th("a"), cell) == "| --- |"
+    end
+    # The body decides, blank cells aside; the header when the body states nothing.
+    @test column(h.th("a"; align="center"), right("1"), h.td(" "), h.td()) == "| --: |"
+    @test column(h.th("a"; align="center"), h.td("1")) == "| :-: |"
+    @test column(h.th("a"; align="center")) == "| :-: |"
+    # Body cells that differ leave the column unmarked, whatever their order.
+    for cells in ((right("1"), h.td("n/a")), (h.td("n/a"), right("1")), (right("1"), h.td("2"; align="left"), right("3")))
+        @test column(h.th("a"; align="right"), cells...) == "| --- |"
+    end
+    # A short row, and a table without a `thead`, whose first row is the header.
+    @test rule(h.table(h.tr(h.td("a"), h.td("b")), h.tr(h.td("x")), h.tr(h.td("y"), right("1")))) == "| --- | --: |"
+
+    # On the full grid a cell over several columns states no alignment.
+    grouped = h.table(
+        h.thead(h.tr(h.th("Q"; rowspan=2), h.th("Time"; colspan=2, align="center")), h.tr(h.th("P"), h.th("G"))),
+        h.tbody(h.tr(h.td("label"), right("1"), h.td("x"; align="center")),
+            h.tr(h.td("wide"; colspan=2, align="left"), h.td("2"; align="center"))))
+    @test rule(grouped) == "| --- | --: | :-: |"
+    grid = HTMX.with_markdown_grid_tables(() -> to_md(grouped), true)
+    @test split(grid, '\n')[5] == "+=======+==:+:=:+"
+    @test allequal(textwidth.(split(strip(grid), '\n')))
+
+    # Alignment read back from Markdown is written again.
+    source = "| a | b | c |\n| :-- | --: | :-: |\n| x | 1 | y |\n\n"
+    @test to_md(md_to_node(source)) == source
+end
+
+"""
+A stylesheet can align cells by an attribute HTMX does not know; the reader the
+caller passes reads it, and HTML's own spelling holds where it returns `nothing`.
+"""
+@testitem "markdown - with_markdown_cell_align reads a caller's own alignment" setup=[HTMXTestHelpers] tags=[:unit, :markdown, :tables] begin
+    number(cell) = haskey(HTMX.attrs(cell), Symbol("data-number")) ? :right : nothing
+    aligned(f) = HTMX.with_markdown_cell_align(f, number)
+    t = h.table(h.thead(h.tr(h.th("a"), h.th("b"))),
+        h.tbody(h.tr(h.td("1"; data_number=1), h.td("x"; align="center"))))
+    @test to_md(t) == "| a | b |\n| --- | :-: |\n| 1 | x |\n\n"
+    @test aligned(() -> to_md(t)) == "| a | b |\n| --: | :-: |\n| 1 | x |\n\n"
+    wide = h.table(h.thead(h.tr(h.th("a"; colspan=2))), h.tbody(h.tr(h.td("1"; data_number=1), h.td("x"))))
+    @test aligned(() -> split(to_md(wide), '\n')[2]) == "| --: | --- |"
+    @test aligned(() -> HTMX.with_markdown_cell_align(() -> to_md(t), Returns(nothing))) == to_md(t)
+    @test_throws ArgumentError HTMX.with_markdown_cell_align(() -> to_md(t), Returns(:middle))
+    VERSION >= v"1.11" && @test Base.ispublic(HTMX, :with_markdown_cell_align)
+end
+
+"""
 A table that a pipe table cannot hold (a header of several rows, a `colspan`
 or `rowspan`, a row wider than the header) keeps every cell in its column:
 by default one pipe table on the full grid, each column headed by the header

@@ -1188,6 +1188,7 @@ struct _MDTableCell
     col::Int
     rows::Int
     cols::Int
+    align::Symbol
 end
 _md_cell_md(c::_MDTableCell) = isempty(c.prefix) ? c.text : c.prefix * c.text
 function _md_table_cell(s::_MDStream, c::Node, lang, anchors)
@@ -1207,6 +1208,82 @@ function _md_cell_text(f, s::_MDStream, lang, anchor)
     replace(replace(strip(String(take!(buf))), r"(?:\\\n|\s*\n)\s*" => "<br>"), "|" => "\\|")
 end
 
+# Markdown aligns a whole column, on the rule under its header; HTML aligns each
+# cell. A column takes the alignment all its body cells have, or its header's
+# when they state none. Body cells that differ leave it unmarked. A cell over
+# several columns states none. `:none` is a cell with content and no alignment
+# of its own, `:blank` one with neither, which agrees with any other. `reader` is
+# the function `with_markdown_cell_align` set.
+function _md_cell_align(reader::F, c::Node) where {F}
+    align = reader(c)
+    align === nothing && (align = _html_cell_align(c))
+    align === nothing || return align in (:left, :center, :right) ? align :
+        throw(ArgumentError("a cell's alignment is :left, :center, :right or nothing; got $(repr(align))"))
+    all(x -> x isa AbstractString && all(isspace, x), children(c)) ? :blank : :none
+end
+# The alignment of a cell in HTML itself: an inline `text-align`, else `align`.
+function _html_cell_align(c::Node)
+    isempty(attrs(c)) && return nothing
+    style, align = _attr(c, :style), _attr(c, :align)
+    css = style === nothing ? nothing : _css_align(style)
+    css === nothing && align !== nothing ? _align_word(align) : css
+end
+_css_align(style) = _css_align(string(style))
+function _css_align(style::String)
+    m = match(r"(?:^|;)\s*text-align\s*:\s*(left|center|right)\b"i, style)
+    m === nothing ? nothing : _align_word(m[1])
+end
+_align_word(x) = _align_word(string(x))
+function _align_word(x::AbstractString)
+    for (word, align) in (("left", :left), ("center", :center), ("right", :right))
+        length(x) == length(word) && all(lowercase(a) == b for (a, b) in zip(x, word)) && return align
+    end
+    nothing
+end
+const _MD_CELL_ALIGN = ScopedValue{Any}(Returns(nothing))
+
+"""
+    HTMX.with_markdown_cell_align(f, align)
+
+Call `f()` and return its result, reading the alignment of each table cell in
+Markdown written meanwhile with `align(cell::Node)`: `:left`, `:center` or
+`:right`, or `nothing` to read it from the cell's own HTML (an inline
+`text-align`, else an `align` attribute). Use it when a stylesheet aligns cells
+by a class or a data attribute, which HTMX does not know:
+
+```julia
+number(cell) = haskey(HTMX.attrs(cell), Symbol("data-number")) ? :right : nothing
+HTMX.with_markdown_cell_align(() -> repr("text/markdown", page), number)
+```
+
+A Markdown column has one alignment: the one all its body cells have, or its
+header's when they state none. A column whose body cells differ has no mark.
+Like [`HTMX.with_markdown_grid_tables`](@ref), the setting is a scoped value.
+"""
+with_markdown_cell_align(f, align) = with(f, _MD_CELL_ALIGN => align)
+
+# The alignments of a table's columns, collected cell by cell.
+struct _MDColumnAligns
+    head::Vector{Symbol}
+    body::Vector{Symbol}
+end
+_MDColumnAligns(width::Int) = _MDColumnAligns(fill(:none, width), fill(:blank, width))
+function _md_align!(a::_MDColumnAligns, header, col, align)
+    align === :blank && return
+    if header
+        align === :none || (a.head[col] = align)
+    else
+        a.body[col] = a.body[col] in (:blank, align) ? align : :mixed
+    end
+    nothing
+end
+# A column's rule: `n` characters of `line`, the colons that align it included.
+function _md_align_rule(a::_MDColumnAligns, col, line, n)
+    align = a.body[col] in (:blank, :none) ? a.head[col] : a.body[col]
+    left, right = align in (:left, :center), align in (:right, :center)
+    string(left ? ":" : "", line^(n - left - right), right ? ":" : "")
+end
+
 # A table laid out on its grid, as a browser lays it out: each cell takes the
 # first free position of its row and covers `cols` × `rows` positions (a row
 # span stops at the end of its row group). `slot[r][c]` is the cell covering
@@ -1217,6 +1294,7 @@ struct _MDTableGrid
     slot::Vector{Vector{Int}}
     head::Int
     anchors::Vector{String}
+    aligns::_MDColumnAligns
 end
 _md_grow!(v, n) = (k = length(v); k < n && fill!(view(resize!(v, n), k+1:n), 0); v)
 function _md_table_grid(s::_MDStream, entries, nhead)
@@ -1226,6 +1304,7 @@ function _md_table_grid(s::_MDStream, entries, nhead)
         groups[r] == groups[r+1] && (last[r] = last[r+1])
     end
     cells, slot = _MDTableCell[], [Int[] for _ in groups]
+    reader = _MD_CELL_ALIGN[]
     anchors = String[]  # ids waiting for the next cell
     r = 0
     for (row, lang, ids, _) in entries
@@ -1240,7 +1319,7 @@ function _md_table_grid(s::_MDStream, entries, nhead)
                 col += 1
             end
             nr, nc = min(_md_span_attr(c, :rowspan), last[r] - r + 1), _md_span_attr(c, :colspan)
-            push!(cells, _MDTableCell(prefix, text, r, col, nr, nc))
+            push!(cells, _MDTableCell(prefix, text, r, col, nr, nc, _md_cell_align(reader, c)))
             for rr in r:r+nr-1
                 _md_grow!(slot[rr], col + nc - 1)
                 fill!(view(slot[rr], col:col+nc-1), length(cells))
@@ -1250,7 +1329,11 @@ function _md_table_grid(s::_MDStream, entries, nhead)
     end
     width = maximum(length, slot; init=0)
     foreach(v -> _md_grow!(v, width), slot)
-    _MDTableGrid(cells, slot, nhead, anchors)
+    aligns = _MDColumnAligns(width)
+    for c in cells
+        c.cols == 1 && _md_align!(aligns, c.row <= nhead, c.col, c.align)
+    end
+    _MDTableGrid(cells, slot, nhead, anchors, aligns)
 end
 
 # A pipe table holds one header row and no spans. A table that fits it (no
@@ -1272,7 +1355,27 @@ function _md_pipe_fits(entries, nhead)
     true
 end
 _md_pipe_row(io, cells) = println(io, "| ", join(cells, " | "), " |")
+# Every column's rule is as long: Pandoc takes the columns' widths from it, colons
+# counted, when a row is longer than 72 characters.
+_md_pipe_rule(io, aligns, width) =
+    _md_pipe_row(io, [_md_align_rule(aligns, col, '-', 3) for col in 1:width])
+# The column alignments of a table that fits a pipe table, whose first row is
+# its header. The rule under it comes before the cells that decide them.
+function _md_pipe_aligns(reader::F, entries) where {F}
+    aligns = nothing
+    for (row, _, _, _) in entries
+        isnothing(row) && continue
+        cells = Iterators.filter(c -> c isa Node, children(row))
+        header = aligns === nothing
+        header && (aligns = _MDColumnAligns(count(Returns(true), cells)))
+        for (col, c) in enumerate(cells)
+            _md_align!(aligns, header, col, _md_cell_align(reader, c))
+        end
+    end
+    aligns
+end
 function _md_pipe_table(io::_MDStream, entries)
+    aligns = _md_pipe_aligns(_MD_CELL_ALIGN[], entries)
     anchors = String[]  # ids waiting for the next cell
     written = 0
     for (row, lang, ids, _) in entries
@@ -1285,7 +1388,7 @@ function _md_pipe_table(io::_MDStream, entries)
             push!(cells, isempty(prefix) ? text : prefix * text)
         end
         _md_pipe_row(io, cells)
-        (written += 1) == 1 && _md_pipe_row(io, fill("---", length(cells)))
+        (written += 1) == 1 && _md_pipe_rule(io, aligns, length(cells))
     end
     anchors
 end
@@ -1313,7 +1416,7 @@ function _md_flat_table(io::_MDStream, g::_MDTableGrid)
         join(prefixes, '​') * join(texts, " / ")
     end
     _md_pipe_row(io, header)
-    _md_pipe_row(io, fill("---", width))
+    _md_pipe_rule(io, g.aligns, width)
     for r in g.head+1:length(g.slot)
         _md_pipe_row(io, map(1:width) do col
             id = g.slot[r][col]
@@ -1399,7 +1502,8 @@ function _md_grid_table(io::_MDStream, g::_MDTableGrid)
         for col in 1:width
             print(line, col == 1 ? (on(1) ? '|' : '+') :
                 on(col - 1) && on(col) ? (own(a, col - 1) == own(a, col) ? ' ' : '|') : '+')
-            print(line, (on(col) ? ' ' : ch)^(w[col] + 2))
+            print(line, a == g.head ? _md_align_rule(g.aligns, col, ch, w[col] + 2) :
+                (on(col) ? ' ' : ch)^(w[col] + 2))
         end
         print(line, width > 0 && on(width) ? '|' : '+')
         println(io, String(take!(line)))

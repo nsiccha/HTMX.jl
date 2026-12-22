@@ -322,6 +322,16 @@ HTMX.with_markdown_grid_tables(() -> repr("text/markdown", t), true)
 # "+---+---+\n| Group |\n+---+---+\n| a | b |\n+===+===+\n| 1 | 2 |\n+---+---+\n\n"
 ```
 
+A table's Markdown marks the alignment of its columns: `--:` right, `:-:` centered, `:--` left. A Markdown column has one alignment, so it takes the one all its body cells have, or its header's when they state none. A column whose body cells differ, or that states nothing, keeps `---`. Cells over several columns do not count. HTMX reads an inline `text-align` and the `align` attribute. If your stylesheet aligns cells by a class or a data attribute, pass a function that reads it to `HTMX.with_markdown_cell_align(f, align)` (public, not exported). It takes the cell and returns `:left`, `:center`, `:right` or `nothing`:
+
+```julia
+t = h.table(h.thead(h.tr(h.th("Model"), h.th("Time"))),
+            h.tbody(h.tr(h.td("RK"), h.td("38.1"; class="number"))))
+number(cell) = get(HTMX.attrs(cell), :class, "") == "number" ? :right : nothing
+HTMX.with_markdown_cell_align(() -> repr("text/markdown", t), number)
+# "| Model | Time |\n| --- | --: |\n| RK | 38.1 |\n\n"
+```
+
 Every block element starts on its own line: inline text before it inside a container (`h.div("lead", h.h2("x"))`) is closed as a paragraph, and content after a list item starts after a blank line.
 
 A block container (`div`, `nav`, `dl`, …) is a paragraph boundary, as in HTML: `h.div(h.div("one"), h.div("two"))` renders `"one\n\ntwo"`, not `"onetwo"`. It adds no blank line at the end of the output. Inside content that must stay one paragraph — the text of a link or other inline element, a heading, a figure caption — containers stay transparent, so `h.a(h.div("card"), h.div("sub"))` is still one link. A paragraph there, where a blank line would end that content, is set off by a line break, written as a `<br>` is: `h.a(h.p("Title"), h.p("Subtitle"); href="/x")` renders `"[Title\\\nSubtitle](/x)"`, a heading gets a space instead and a table cell `<br>`.
@@ -388,7 +398,7 @@ Conversion table:
 | `ol` + `li`                       | `1. item` lines, numbered from `start` |
 | `pre`                             | fenced code block         |
 | `blockquote`                      | `> ` prefixed lines       |
-| `table` + `thead`/`tbody`/`tr`    | pipe-style Markdown table; on the full column grid for a multi-row header or spans (a Pandoc grid table inside `HTMX.with_markdown_grid_tables(f, true)`) |
+| `table` + `thead`/`tbody`/`tr`    | pipe-style Markdown table with its columns' alignment; on the full column grid for a multi-row header or spans (a Pandoc grid table inside `HTMX.with_markdown_grid_tables(f, true)`) |
 | `img`                             | `![](src){alt="…"}`, inline |
 | `figure` + `figcaption`           | `::: {#id}` fenced div, caption last |
 | `a`                               | `[text](href)`; without a target (no `href`, as on an htmx-only `h.a("x"; hx_get=…)`, or `href=""`/`"#"`) just its content, like a `span` |

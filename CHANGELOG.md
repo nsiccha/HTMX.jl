@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.13
+
+- Markdown tables mark the alignment of their columns: `--:` right, `:-:`
+  centered, `:--` left, in pipe tables and in the header rule of Pandoc grid
+  tables. A column takes the alignment all its body cells have (an inline
+  `text-align`, else `align`), or its header's when they state none. Tables
+  that state no alignment are written as before. A table from `md_to_node`
+  states one for every column, so its Markdown now has marks.
+- Add `HTMX.with_markdown_cell_align(f, align)` (public, not exported), which
+  reads a cell's alignment with your function, for a stylesheet that aligns
+  cells by a class or a data attribute.
+
 ## 1.4.12
 
 - `md_to_node` keeps a fence's language as `class="language-…"` on its `code`.
