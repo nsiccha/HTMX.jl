@@ -2428,6 +2428,53 @@ escapes are those of an ordinary string.
 end
 
 """
+`hx-trigger` lists events with filters and modifiers. Each becomes a behavior
+with Hyperview's name for the event; only its delay carries over.
+"""
+@testitem "hxml - triggers and swaps with modifiers" setup=[HTMXTestHelpers] tags=[:unit, :hxml, :navigation] begin
+    behaviors(; kw...) = [Dict(Symbol(m[1]) => m[2] for m in eachmatch(r"([\w-]+)=\"([^\"]*)\"", b.match))
+                          for b in eachmatch(r"<behavior [^>]*/>", hxml(h.div("x"; hx_get="/g", kw...)))]
+    triggers(t) = [(b[:trigger], get(b, :delay, nothing)) for b in behaviors(hx_trigger=t)]
+    for (source, expected) in (
+            "click" => [("press", nothing)], "" => [("press", nothing)],
+            "every 2s" => [("interval", "2000")], "every 500ms" => [("interval", "500")],
+            "load, every 1.5s [shown()]" => [("load", nothing), ("interval", "1500")],
+            "click delay:500ms once" => [("press", "500")],
+            "click[ctrlKey, f(a[0], 1)] delay:1s, refresh" => [("press", "1000"), ("refresh", nothing)],
+            "revealed" => [("visible", nothing)], "intersect once threshold:0.5" => [("visible", nothing)])
+        @test triggers(source) == expected
+    end
+    action(; kw...) = only(behaviors(; kw...))[:action]
+    @test action(hx_swap="outerHTML swap:1s settle:2s") == action(hx_swap="outerHTML") == "replace"
+    @test action(hx_swap="beforeend scroll:bottom") == "append"
+    @test action(hx_push_url="false") == action() == "replace-inner"
+    @test action(hx_push_url=true) == action(hx_push_url="/url") == "push"
+end
+
+"""
+A `<switch>`'s `value` is its state, and `<option selected>` starts selected. A
+form's request reaches its submit controls, through a nested form without one,
+and ends with the form.
+"""
+@testitem "hxml - form state and requests" setup=[HTMXTestHelpers] tags=[:unit, :hxml, :forms] begin
+    for type in ("checkbox", "radio")
+        @test hxml(h.input(; type, name="a", value="7", checked=true)) ==
+            "<switch style=\"switch\" name=\"a\" value=\"on\" />"
+        @test hxml(h.input(; type, name="a", value="7", checked="false")) ==
+            "<switch style=\"switch\" name=\"a\" />"
+    end
+    select = hxml(h.select(h.option("A"; value="a"), h.option("B"; value="b", selected=true); name="s"))
+    @test occursin("value=\"b\" selected=\"true\"", select) && count("selected", select) == 1
+    @test startswith(select, "<select-single ")
+    @test startswith(hxml(h.select(h.option("A"); multiple=true)), "<select-multiple ")
+
+    submits(node) = [m[1] for m in eachmatch(r"href=\"([^\"]*)\" verb=\"POST\"", hxml(node))]
+    form = h.form(h.form(h.button("in")), h.form(h.button("own"); hx_post="/own"),
+                  h.button("out"), h.input(type="submit"); hx_post="/p")
+    @test submits(h.div(form, h.button("after"))) == ["/p", "/own", "/p", "/p"]
+end
+
+"""
 HTML form inputs map to native Hyperview fields, including the required ISO
 date label format, min/max bounds, keyboard hints, and secure passwords.
 """
