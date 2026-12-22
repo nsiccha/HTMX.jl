@@ -1349,8 +1349,10 @@ styles and links apply, and their content is converted like any other.
         "<p>See <a href=\"#footnote-1\" class=\"footnote\">[1]</a>.</p>" *
         "<div class=\"footnote\" id=\"footnote-1\"><p class=\"footnote-title\">1</p>" *
         "<p>The <code>note</code>.</p></div></div>"
-    # Markdown.jl writes the title without escaping it
-    normal(x) = replace(x, "\n" => "", r"^<div[^>]*>" => "<div>", "&lt;this&gt;" => "<this>")
+    # Markdown.jl writes the title without escaping it and, from Julia 1.14 on, a
+    # tight list item without a paragraph
+    normal(x) = replace(replace(x, "\n" => ""), r"^<div[^>]*>" => "<div>",
+        "&lt;this&gt;" => "<this>", "<li><p>item</p></li>" => "<li>item</li>")
     @test normal(html(md_to_node(ast))) == normal(repr("text/html", ast))
     # the footnote is the target its reference links to in Markdown, too
     markdown = to_md(md_to_node(ast))
