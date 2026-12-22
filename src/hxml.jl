@@ -29,8 +29,6 @@
 # (p small span strong em code pre h1..h6 li a label header … th td), plus
 # whatever `class` tokens the app uses.
 
-const _hxml_mime = MIME"application/vnd.hyperview+xml"()
-
 # HXML is a text format (an XML dialect), exactly like text/html and
 # text/markdown — both of which Base already registers as text mimes (which is
 # why `repr("text/html", node)` returns a String). Base doesn't know this vendor
@@ -42,7 +40,6 @@ Base.istextmime(::MIME{Symbol("application/vnd.hyperview+xml")}) = true
 # XML escaping for element text and double-quoted attribute values. Note the
 # apostrophe → &apos; (XML), distinct from the HTML serializer's &#39;.
 const _XML_ESCAPE_PAIRS = ('&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;", '\'' => "&apos;")
-_xml_escape(x::AbstractString) = replace(x, _XML_ESCAPE_PAIRS...)
 _xml_escape(io::IO, x::AbstractString) = _escape(io, x, _XML_ESCAPE_PAIRS)
 
 # Only HTMX content opts into HXML display. Raw is trusted HTML, so it
@@ -55,10 +52,7 @@ Base.show(io::IO, m::MIME"application/vnd.hyperview+xml", xs::AbstractArray{Node
 # Node: dispatch by tag via _hxml(io, m, node, ::Val{tag}).
 Base.show(io::IO, m::MIME"application/vnd.hyperview+xml", n::Node) = _hxml(io, m, n, Val(tag(n)))
 
-_child_fallback(io, m::MIME"application/vnd.hyperview+xml", xs::AbstractArray) =
-    foreach(x -> _show_child(io, m, x), xs)
-_child_fallback(io, ::MIME"application/vnd.hyperview+xml", c::AbstractString) = _xml_escape(io, c)
-_child_fallback(io, ::MIME"application/vnd.hyperview+xml", c) = _xml_escape(io, string(c))
+_show_text(io, ::MIME"application/vnd.hyperview+xml", x::AbstractString) = _xml_escape(io, x)
 
 # Default: recurse transparently (unknown tags fall here, like _md's default).
 _hxml(io, m, node::Node, ::Val) = _hxml_recurse(io, m, node)
@@ -115,10 +109,9 @@ _hxml_view_child(io, m, c::Union{AbstractString,Node}, run) =
 # else is text and joins the run. Empty output writes nothing and leaves the run
 # as it was.
 function _hxml_view_child(io, m, c, run)
-    # A retained array can mix text and standalone elements. Place each
-    # child as usual unless the array supplies its own HXML representation.
-    c isa AbstractArray && !applicable(show, io, m, c) &&
-        return _hxml_view_items(io, m, c, run)
+    # A retained collection can mix text and standalone elements. Place each
+    # child as usual unless the collection has its own HXML representation.
+    c isa _Spliced && !showable(m, c) && return _hxml_view_items(io, m, c, run)
     s = sprint(_show_child, m, c; context=io)
     isempty(s) && return run
     run = _hxml_run(io, run, !_hxml_markup(strip(s)))
@@ -134,7 +127,7 @@ _hxml_run(io, run, inline) =
 # Print the style="…" attribute: the tag-derived style id (or nothing) followed
 # by any `class` tokens, space-joined. Emits nothing when both are absent.
 function _hxml_print_style(io, node, styleid)
-    cls = get(attrs(node), :class, nothing)
+    cls = _attr(node, :class)
     (styleid === nothing && cls === nothing) && return
     print(io, " style=\"")
     need_sep = false
@@ -164,7 +157,7 @@ function _xml_attribute(io, key, value)
     _xml_escape(io, string(value))
     print(io, '"')
 end
-_hxml_print_id(io, node) = _xml_attribute(io, :id, get(attrs(node), :id, nothing))
+_hxml_print_id(io, node) = _xml_attribute(io, :id, _attr(node, :id))
 
 # Open tag: <hxtag id=… style=… extra…>. `extra` = pairs of (name, value); each
 # value is XML-escaped, and a `nothing` value skips the attribute. `selfclose`
@@ -328,7 +321,7 @@ end
 # <a> → inline <text> + a push behavior (navigation). A plain href with no hx-*
 # still navigates; an hx-swap/hx-target on the <a> overrides the action.
 _hxml(io, m, node::Node, ::Val{:a}) =
-    _hxml_text(io, m, node, "a"; default_action="push", fallback_href=get(attrs(node), :href, nothing))
+    _hxml_text(io, m, node, "a"; default_action="push", fallback_href=_attr(node, :href))
 
 # <br> → newline within the current text run; <hr> → a styled divider view.
 _hxml(io, m, node::Node, ::Val{:br}) = print(io, "\n")
@@ -344,7 +337,7 @@ _hxml(io, m, node::Node, ::Val{:button}) =
 # <img> → self-closing <image source=…> (Hyperview uses `source`, not `src`).
 _hxml(io, m, node::Node, ::Val{:img}) =
     _hxml_open(io, node, "image"; styleid="img", selfclose=true,
-        extra=(("source", get(attrs(node), :src, nothing)),))
+        extra=(("source", _attr(node, :src)),))
 
 # --- forms ---
 
@@ -377,7 +370,7 @@ _hxml_form_submit() = get(task_local_storage(), :hxml_form_submit, nothing)
 function _hxml(io, m, node::Node, ::Val{:navigator})
     print(io, "<navigator")
     _hxml_print_id(io, node)
-    _xml_attribute(io, :type, get(attrs(node), :type, "stack"))
+    _xml_attribute(io, :type, something(_attr(node, :type), "stack"))
     print(io, '>')
     _hxml_recurse(io, m, node)
     print(io, "</navigator>")
@@ -387,7 +380,7 @@ end
 function _hxml(io, m, node::Node, ::Val{Symbol("nav-route")})
     print(io, "<nav-route")
     _hxml_print_id(io, node)
-    href = get(attrs(node), :href, nothing)
+    href = _attr(node, :href)
     _xml_attribute(io, :href, href)
     if isempty(children(node))
         print(io, " />")
@@ -400,7 +393,7 @@ end
 
 # <input> → a form field, dispatched on its `type`.
 _hxml(io, m, node::Node, ::Val{:input}) =
-    _hxml_input(io, node, Val(Symbol(lowercase(string(get(attrs(node), :type, "text"))))))
+    _hxml_input(io, node, Val(Symbol(lowercase(string(something(_attr(node, :type), "text"))))))
 # Self-closing field with name/value/placeholder passthrough.
 function _hxml_field(io, node, hxtag; extra=())
     a = attrs(node)
@@ -436,14 +429,14 @@ _hxml_input(io, node, ::Val{:hidden})    = _hxml_field(io, node, "text-field"; e
 function _hxml_input(io, node, ::Val{:submit})
     _hxml_open(io, node, "text"; styleid="submit")
     _hxml_behavior(io, node; fallback_form=_hxml_form_submit())
-    _xml_escape(io, string(get(attrs(node), :value, "Submit")))
+    _xml_escape(io, string(something(_attr(node, :value), "Submit")))
     print(io, "</text>")
 end
 
 # <textarea> → <text-area name>value</text-area> (value = its text children).
 function _hxml(io, m, node::Node, ::Val{:textarea})
     _hxml_open(io, node, "text-area"; styleid="text-area",
-        extra=(("name", get(attrs(node), :name, nothing)),))
+        extra=(("name", _attr(node, :name)),))
     _hxml_recurse(io, m, node)
     print(io, "</text-area>")
 end
@@ -453,13 +446,13 @@ end
 function _hxml(io, m, node::Node, ::Val{:select})
     hxtag = haskey(attrs(node), :multiple) ? "select-multiple" : "select-single"
     _hxml_open(io, node, hxtag; styleid="select",
-        extra=(("name", get(attrs(node), :name, nothing)),))
+        extra=(("name", _attr(node, :name)),))
     _hxml_view_children(io, m, node)
     print(io, "</", hxtag, '>')
 end
 function _hxml(io, m, node::Node, ::Val{:option})
     _hxml_open(io, node, "option"; styleid="option",
-        extra=(("value", get(attrs(node), :value, nothing)),))
+        extra=(("value", _attr(node, :value)),))
     _hxml_view_children(io, m, node)
     print(io, "</option>")
 end
@@ -480,5 +473,5 @@ for t in (:iframe, :embed, :object)
     @eval _hxml_tag_inline(::Val{$(QuoteNode(t))}) = false
     @eval _hxml(io, m, node::Node, ::Val{$(QuoteNode(t))}) =
         _hxml_open(io, node, "web-view"; styleid="web-view", selfclose=true,
-            extra=(("url", get(attrs(node), :src, get(attrs(node), :data, nothing))),))
+            extra=(("url", something(_attr(node, :src), Some(_attr(node, :data)))),))
 end

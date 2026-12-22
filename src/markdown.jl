@@ -158,7 +158,7 @@ end
 # The links a tree names itself: the `href`s of its `<a>` nodes and the `](#…)`
 # links in its strings. Returns whether the tree holds a value of another type.
 function _md_collect_links!(links, n::Node)
-    tag(n) === :a && _md_push_target!(links, get(attrs(n), :href, nothing))
+    tag(n) === :a && _md_push_target!(links, _attr(n, :href))
     _md_collect_links!(links, children(n))
 end
 function _md_collect_links!(links, xs::AbstractArray)
@@ -168,7 +168,7 @@ function _md_collect_links!(links, xs::AbstractArray)
     end
     other
 end
-_md_collect_links!(links, ::Number) = false
+_md_collect_links!(links, ::Union{Nothing,Number,HyperscriptString}) = false
 _md_collect_links!(links, x::AbstractString) = (_md_scan_targets!(links, x); false)
 _md_collect_links!(links, x) = true
 
@@ -332,8 +332,7 @@ end
 # content, a list item or a table cell) becomes a span too. `<html lang>` is the
 # document language, which Quarto takes from its own `lang:` setting, so it
 # writes nothing. Inside a `<pre>` body every child stays verbatim.
-_md_declared_lang(n::Node) = (l = get(attrs(n), :lang, nothing);
-    l === nothing || l === false || isempty(string(l)) ? nothing : string(l))
+_md_declared_lang(n::Node) = (l = string(something(_attr(n, :lang), "")); isempty(l) ? nothing : l)
 _md_same_lang(a, b) = lowercase(a) == lowercase(b)
 function _md_lang_change(s::_MDStream, n::Node)
     lang = _md_declared_lang(n)
@@ -370,8 +369,8 @@ _md_scan_targets!(t, text) = (for mt in eachmatch(r"\]\(#([^\s)]+)", text); push
 
 # The id of `n` to write: its `id`, when a link of the document points at it.
 function _md_link_id(s::_MDStream, n::Node)
-    id = get(attrs(n), :id, nothing)
-    (id === nothing || id === false) && return nothing
+    id = _attr(n, :id)
+    id === nothing && return nothing
     # Keep the set lookup independent of equality methods for non-string keys.
     id = string(id)::AbstractString
     id in s.targets.links && return id
@@ -602,18 +601,11 @@ does among a node's children; there the `show` is called again instead.
 """
 function markdown_div(f, io::IO; id=nothing, class=nothing, attributes...)
     get(io, :md_verbatim, false) && return (f(io); nothing)
-    pairs = Pair{Symbol,String}[]
-    lang = nothing
-    for (k, v) in attributes
-        (v === nothing || v === false) && continue
-        key = _attr_symbol(k)
-        value = v === true ? "true" : string(v)
-        key === :lang && !isempty(value) && (lang = value)
-        push!(pairs, key => value)
-    end
-    classes = class === nothing || class === false ? String[] : split(string(class))
-    attrs = _md_attr_block(id === nothing || id === false ? nothing : string(id), classes, pairs...)
-    div = _MDDiv(f, attrs, lang)
+    # as for a node's attributes, so the div declares its language as a node does
+    div = Node(:div; id, class, attributes...)
+    given = filter(p -> !(first(p) in (:id, :class)), attrs(div))
+    block = _md_attr_block(_attr(div, :id), split(something(_attr(div, :class), "")), given...)
+    div = _MDDiv(f, block, _md_declared_lang(div))
     s = _md_stream(io)
     isnothing(s) ? _md_show(io, _md_mime, div) : _md_div(s, io, div)
     nothing
@@ -657,9 +649,8 @@ _md_recurse(io, m, node) = for c in children(node)
     _md_found(io) && break
     _md_child(io, m, c)
 end
-_child_fallback(io, m::MIME"text/markdown", xs::AbstractArray) = _md_show(io, m, xs)
-_child_fallback(io, ::MIME"text/markdown", c::AbstractString) = print(io, c)
-_child_fallback(io, ::MIME"text/markdown", c) = print(io, string(c))
+_show_text(io, ::MIME"text/markdown", x::AbstractString) = print(io, x)
+_show_plain(io::_MDStream, m, xs::_Spliced) = foreach(x -> _md_child(io, m, x), xs)
 
 # Outside a Markdown stream (a `<pre>` body) children are written verbatim.
 _md_child(io, m, c) = _show_child(io, m, c)
@@ -700,9 +691,9 @@ _md(io, m, node::Node, ::Val{:code}) =
 # empty or bare `#` href is the usual placeholder on a script-driven link. It
 # renders its content like a `span` would, never as `[x]()` or `[x](#)`, which
 # Pandoc's Typst writer turns into links Typst refuses.
-_md_no_target(href) = href === nothing || href === false || (href isa AbstractString && href in ("", "#"))
+_md_no_target(href) = href === nothing || (href isa AbstractString && href in ("", "#"))
 function _md(io, m, node::Node, ::Val{:a})
-    href = get(attrs(node), :href, nothing)
+    href = _attr(node, :href)
     _md_no_target(href) && return _md_recurse(io, m, node)
     _md_open(io, "["); _md_inline_recurse(io, m, node); _md_close(io, "](", href, ")")
 end
@@ -749,8 +740,8 @@ function _md_list(s::_MDStream, m, node, kind, number)
     nothing
 end
 function _md_list_start(node)
-    v = get(attrs(node), :start, nothing)
-    (v === nothing || v === false) && return 1
+    v = _attr(node, :start)
+    v === nothing && return 1
     n = v isa Integer ? v : tryparse(Int, strip(string(v)))
     n isa Integer && 0 <= n <= 999_999_999 || throw(ArgumentError(
         "<ol start=$(repr(v))> has no Markdown form: a list number is an integer from 0 to 999999999"))
@@ -974,8 +965,7 @@ function _md(io, m, node::Node, ::Val{:pre})
     for c in children(node)
         if c isa Node && tag(c) === :code
             code_node = c
-            cls = get(attrs(c), :class, "")
-            lm = match(r"language-(\S+)", string(cls))
+            lm = match(r"language-(\S+)", string(something(_attr(c, :class), "")))
             isnothing(lm) || (lang = lm[1])
             break
         end
@@ -1017,12 +1007,11 @@ end
 # fails). GFM and Julia Markdown show the attribute as text. Its id is an anchor
 # in front of it, since Pandoc's Typst writer drops an image's own id.
 function _md(io, m, node::Node, ::Val{:img})
-    a = attrs(node)
-    src = get(a, :src, "")
+    src = string(something(_attr(node, :src), ""))
     isempty(src) && return
     print(io, "![](", src, ")")
-    alt = get(a, :alt, nothing)
-    (alt === nothing || alt === false) || print(io, _md_attr_block(nothing, :alt => alt))
+    alt = _attr(node, :alt)
+    isnothing(alt) || print(io, _md_attr_block(nothing, :alt => alt))
 end
 
 # <figure> → Quarto fenced div.  Blank lines before/after guarantee
@@ -1039,8 +1028,7 @@ end
 # paragraph.  Nested <figure> nodes recurse into their own `:::` blocks
 # (Quarto subfigures).
 function _md(io, m, node::Node, ::Val{:figure})
-    a = attrs(node)
-    id = get(a, :id, nothing)
+    id = _attr(node, :id)
     caption_node = nothing
     content = Any[]
     for c in children(node)
@@ -1121,8 +1109,8 @@ end
 # `colspan` below 1, counts as 1, and `rowspan="0"` runs to the end of its
 # row group.
 function _md_span_attr(c::Node, key::Symbol)
-    v = get(attrs(c), key, nothing)
-    n = v === nothing || v === false ? nothing : tryparse(Int, strip(string(v)))
+    v = _attr(c, key)
+    n = v === nothing ? nothing : tryparse(Int, strip(string(v)))
     key === :rowspan ? (n === nothing || n < 0 ? 1 : n == 0 ? typemax(Int) : min(n, 65534)) :
         (n === nothing || n < 1 ? 1 : min(n, 1000))
 end

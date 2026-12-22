@@ -630,6 +630,54 @@ must never choose HTMX's sibling rendering for a numeric vector.
 end
 
 """
+A node rebuilt from its parts may hold what the builders splice or leave out:
+nested collections, `nothing`, and `nothing`/`false` attributes. Every format
+renders it as the built node, and only HTML carries hyperscript.
+"""
+@testitem "rebuilt nodes render as built ones in every format" setup=[HTMXTestHelpers] tags=[:unit, :nodes, :markdown, :hxml] begin
+    using OrderedCollections: OrderedDict
+    parts(tag, attrs, kids) = Node(tag, OrderedDict{Symbol,Any}(attrs...), collect(Any, kids))
+    kids = ("a", h.b("x"), " y", 2)
+    built = h.div(kids...)
+    for rebuilt in (parts(:div, (), (Any[kids...],)), parts(:div, (), (kids, nothing)),
+                    parts(:div, (:id => nothing, :lang => false), (x for x in kids)))
+        for format in (html, to_md, hxml)
+            @test format(rebuilt) == format(built)
+        end
+    end
+    @test html(parts(:input, (:checked => false, :id => nothing, :value => "v"), ())) ==
+        html(h.input(; checked=false, id=nothing, value="v")) == "<input value=\"v\">"
+    @test to_md(parts(:figure, (:id => false,), ("x",))) == to_md(h.figure("x"))
+    @test to_md(parts(:a, (:href => nothing,), ("x",))) == to_md(h.a("x")) == "x"
+    @test hxml(parts(:a, (:href => false, :class => nothing), ("x",))) == hxml(h.a("x"))
+
+    script = HTMX.HyperscriptString("on click log 'x'")
+    @test to_md(h.div(script, "text")) == "text"
+    @test to_md(h.a(script, "text"; href="/x")) == "[text](/x)"
+    @test hxml(h.div(script, "text")) == hxml(h.div("text"))
+end
+
+"""
+A type may offer a format for some of its values only (`Base.showable`). A
+child that declines the format is written as text in all three.
+"""
+@testitem "children that decline a format are written as text" setup=[HTMXTestHelpers] tags=[:unit, :nodes, :markdown, :hxml, :mime] begin
+    struct Sometimes
+        on::Bool
+    end
+    Base.show(io::IO, x::Sometimes) = print(io, "plain")
+    for (m, text) in ((MIME"text/html", "<i>rich</i>"), (MIME"text/markdown", "*rich*"),
+                      (MIME"application/vnd.hyperview+xml", "<text>rich</text>"))
+        @eval Base.show(io::IO, ::$m, x::Sometimes) = print(io, $text)
+        @eval Base.showable(::$m, x::Sometimes) = x.on
+    end
+    @test html(h.p(Sometimes(true), Sometimes(false))) == "<p><i>rich</i>plain</p>"
+    @test to_md(h.p(Sometimes(true), Sometimes(false))) == "*rich*plain\n\n"
+    @test hxml(h.p(Sometimes(true), Sometimes(false))) ==
+        "<text style=\"p\"><text>rich</text>plain</text>"
+end
+
+"""
 Inline formatting tags (`strong`/`b`, `em`/`i`, `code`, `a`) render to their
 Markdown equivalents.
 """
