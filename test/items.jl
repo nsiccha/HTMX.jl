@@ -2411,6 +2411,23 @@ into the consumer-owned `doc/screen/styles/body` envelope.
 end
 
 """
+Quotes in a literal are written as in any string macro, and interpolation and
+escapes are those of an ordinary string.
+"""
+@testitem "@__str quotes and interpolation" setup=[HTMXTestHelpers] tags=[:unit, :hyperscript] begin
+    x, id = 3, "menu"
+    @test _"put \"hi\" into me".data == "put \"hi\" into me"
+    @test _"""put "hi" into me""".data == "put \"hi\" into me"
+    @test _"tail \"".data == "tail \""
+    @test _"end\\".data == "end\\"
+    @test _"add .a to #$id then log $(x + 1)".data == "add .a to #menu then log 4"
+    @test _"""log "$(string("a", ')', "b"))" then log 'ü'""".data == "log \"a)b\" then log 'ü'"
+    @test _"cost \$5\nnext".data == "cost \$5\nnext"
+    @test _"".data == ""
+    @test occursin("put &quot;hi&quot; into me\"", html(h.p(_"put \"hi\" into me")))
+end
+
+"""
 HTML form inputs map to native Hyperview fields, including the required ISO
 date label format, min/max bounds, keyboard hints, and secure passwords.
 """

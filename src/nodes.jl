@@ -34,10 +34,35 @@ Base.:*(a::HyperscriptString, b::HyperscriptString) = HyperscriptString(a.data *
 """
     @__str "text"
 
-Create a [`HyperscriptString`](@ref) literal. Equivalent to `HyperscriptString("text")`.
+Create a [`HyperscriptString`](@ref) literal. Equivalent to
+`HyperscriptString("text")`: `\$name` and `\$(expression)` interpolate, and `\\\$`
+is a dollar sign. Quotes are written as in any string macro, `_"put \\"hi\\" into me"`
+or `_\"\"\"put "hi" into me\"\"\"`.
 """
 macro __str(ex)
-    :($HyperscriptString($(esc(Meta.parse("\"$ex\"")))))
+    :($HyperscriptString($(esc(Meta.parse(_string_source(ex))))))
+end
+# The source of an ordinary string literal with the content `ex`: quotes are
+# escaped, except in an interpolated `$(…)`, which is code.
+function _string_source(ex)
+    io = IOBuffer()
+    print(io, '"')
+    i = firstindex(ex)
+    while i <= lastindex(ex)
+        stop = nextind(ex, i)
+        if ex[i] == '\\' && stop <= lastindex(ex) && ex[stop] != '"'
+            stop = nextind(ex, stop)
+        elseif ex[i] == '\\' || ex[i] == '"'
+            # before a quote, a string macro's backslash is itself
+            print(io, '\\')
+        elseif ex[i] == '$' && stop <= lastindex(ex) && ex[stop] == '('
+            stop = last(Meta.parse(ex, stop; greedy=false))
+        end
+        print(io, SubString(ex, i, prevind(ex, stop)))
+        i = stop
+    end
+    print(io, '"')
+    String(take!(io))
 end
 # A value that holds children instead of being one: a vector, a tuple
 # (`(h.dt(term), h.dd(text))`, a cell's `(text, h.br(), note)`) or a generator
