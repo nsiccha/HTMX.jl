@@ -34,10 +34,35 @@ Base.:*(a::HyperscriptString, b::HyperscriptString) = HyperscriptString(a.data *
 """
     @__str "text"
 
-Create a [`HyperscriptString`](@ref) literal. Equivalent to `HyperscriptString("text")`.
+Create a [`HyperscriptString`](@ref) literal. Equivalent to
+`HyperscriptString("text")`: `\$name` and `\$(expression)` interpolate, and `\\\$`
+is a dollar sign. Quotes are written as in any string macro, `_"put \\"hi\\" into me"`
+or `_\"\"\"put "hi" into me\"\"\"`.
 """
 macro __str(ex)
-    :($HyperscriptString($(esc(Meta.parse("\"$ex\"")))))
+    :($HyperscriptString($(esc(Meta.parse(_string_source(ex))))))
+end
+# The source of an ordinary string literal with the content `ex`: quotes are
+# escaped, except in an interpolated `$(…)`, which is code.
+function _string_source(ex)
+    io = IOBuffer()
+    print(io, '"')
+    i = firstindex(ex)
+    while i <= lastindex(ex)
+        stop = nextind(ex, i)
+        if ex[i] == '\\' && stop <= lastindex(ex) && ex[stop] != '"'
+            stop = nextind(ex, stop)
+        elseif ex[i] == '\\' || ex[i] == '"'
+            # before a quote, a string macro's backslash is itself
+            print(io, '\\')
+        elseif ex[i] == '$' && stop <= lastindex(ex) && ex[stop] == '('
+            stop = last(Meta.parse(ex, stop; greedy=false))
+        end
+        print(io, SubString(ex, i, prevind(ex, stop)))
+        i = stop
+    end
+    print(io, '"')
+    String(take!(io))
 end
 # A value that holds children instead of being one: a vector, a tuple
 # (`(h.dt(term), h.dd(text))`, a cell's `(text, h.br(), note)`) or a generator
@@ -134,10 +159,12 @@ function _flatten(@nospecialize(args))
     out
 end
 
+# An attribute set to `nothing` or `false` is not there.
+_given(v) = v === false ? nothing : v
+
 function _attributes!(out, kwargs)
     for (k, v) in kwargs
-        v === nothing || v === false ||
-            (out[_attr_symbol(k)] = v === true ? "true" : string(v))
+        _given(v) === nothing || (out[_attr_symbol(k)] = v === true ? "true" : string(v))
     end
     out
 end
@@ -204,11 +231,6 @@ Base.String(raw::Raw) = raw.html
 Base.print(io::IO, raw::Raw) = print(io, raw.html)
 Base.show(io::IO, ::MIME"text/html", raw::Raw) = print(io, raw.html)
 
-# Markdown and HXML can render ordinary values inside a node without
-# advertising that format for the values themselves. A child's own method
-# takes precedence, including for arrays retained by the exact-parts constructor.
-_show_child(io, m, c) = applicable(show, io, m, c) ? show(io, m, c) : _child_fallback(io, m, c)
-
 """
     Node(tag, children...; attributes...)
 
@@ -269,6 +291,37 @@ The children of `n`, in document order. The returned vector is the node's own
 field — copy it before mutating.
 """
 children(n::Node) = getfield(n, :children)
+
+# The value of attribute `key`, or `nothing` when it is not there. A node rebuilt
+# from parts may hold a `nothing` or `false`, which the builders leave out.
+_attr(n::Node, key::Symbol) = _given(get(attrs(n), key, nothing))
+# Whether a boolean attribute is set. Its presence alone sets it, so the string
+# "false" stands for leaving it out.
+_flag(n::Node, key::Symbol) = (v = _attr(n, key); !(v === nothing || v == "false"))
+
+# A node's child in the format `m`, for every serializer: its own `show` when it
+# has one for `m`, else its elements or its text, escaped as `m` needs
+# (`_show_text`). So an ordinary value renders inside a node without HTMX
+# advertising the format for the value itself. The builders splice collections
+# and drop `nothing`; a node rebuilt from parts may still hold either, and
+# renders as if it did not. A hyperscript child is browser code: HTML writes it as
+# the `_` attribute (see `_html_hyperscript`), and no format has it as content.
+# Nodes and strings are most children, and need no `showable`, which costs more
+# than writing them.
+_show_child(io, m, c::Node) = show(io, m, c)
+_show_child(io, m, c::String) = _show_text(io, m, c)
+_show_child(io, m, ::Union{Nothing,HyperscriptString}) = nothing
+_show_child(io, m, c) =
+    showable(m, c) ? show(io, m, c) :
+    _by_element(m, c) ? _show_elements(io, m, c) :
+    _show_text(io, m, c isa AbstractString ? c : string(c))
+_show_elements(io, m, xs) = foreach(x -> _show_child(io, m, x), xs)
+
+# Whether a collection is written element by element in the format `m`. The
+# builders keep a matrix as one child: HTML writes it as its text (`[1 2; 3 4]`),
+# the other formats write its elements.
+_by_element(m, c) = _holds_children(c) || c isa AbstractArray
+_by_element(::MIME"text/html", c) = _holds_children(c)
 
 # Normalizing 3-arg form: accepts any tag / dict / iterable of children and
 # coerces to the canonical field types (hyphenating attribute keys). Used when

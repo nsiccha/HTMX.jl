@@ -19,7 +19,7 @@ struct _MDLabel
     summary::Node
     inline::Int
     line::Int
-    code::Int
+    code::String
     item::Int
     lang::String
 end
@@ -31,7 +31,7 @@ mutable struct _MDStream{T<:IO} <: IO
     blocks::Int    # block elements started, or containers that split content
     inline::Int    # depth of content that must stay one paragraph
     line::Int      # depth of content that must stay one line (a heading)
-    code::Int      # depth of code spans
+    code::String   # backticks of the enclosing code span; "" = outside one
     breaks::Int    # `<br>`s waiting for the content they precede
     item::Int      # depth of list items being written
     items::Int     # list items written so far
@@ -44,7 +44,7 @@ mutable struct _MDStream{T<:IO} <: IO
     placed::Bool   # the line being written is known: the output starts one, or the stream has written
     labels::Union{Nothing,Vector{_MDLabel}}  # `<details>` labels waiting for content, outermost first
 end
-_MDStream(io::IO; inline=0, line=0, code=0, item=0, lang="", targets=_MDTargets(), probe=false, placed=false) =
+_MDStream(io::IO; inline=0, line=0, code="", item=0, lang="", targets=_MDTargets(), probe=false, placed=false) =
     _MDStream(io, 2, false, false, 0, inline, line, code, 0, item, 0, nothing, :none, lang, targets, false, probe,
               placed, nothing)
 # Labels are rare, so a stream holds a vector of them only once a `<details>` needs one.
@@ -158,7 +158,7 @@ end
 # The links a tree names itself: the `href`s of its `<a>` nodes and the `](#…)`
 # links in its strings. Returns whether the tree holds a value of another type.
 function _md_collect_links!(links, n::Node)
-    tag(n) === :a && _md_push_target!(links, get(attrs(n), :href, nothing))
+    tag(n) === :a && _md_push_target!(links, _attr(n, :href))
     _md_collect_links!(links, children(n))
 end
 function _md_collect_links!(links, xs::AbstractArray)
@@ -168,7 +168,7 @@ function _md_collect_links!(links, xs::AbstractArray)
     end
     other
 end
-_md_collect_links!(links, ::Number) = false
+_md_collect_links!(links, ::Union{Nothing,Number,HyperscriptString}) = false
 _md_collect_links!(links, x::AbstractString) = (_md_scan_targets!(links, x); false)
 _md_collect_links!(links, x) = true
 
@@ -229,8 +229,8 @@ function _md_write_breaks!(s::_MDStream, byte::UInt8, all_newlines::Bool)
     all_newlines && return
     if s.line > 0
         write(s.io, ' ')
-    elseif s.code > 0
-        write(s.io, '`', "\\\n"^n, '`')
+    elseif !isempty(s.code)
+        write(s.io, _md_code_close(s.code), "\\\n"^n, _md_code_open(s.code))
     else
         # content that starts with its own line ending needs only the last `\`
         write(s.io, "\\\n"^(n - 1), byte == UInt8('\n') ? "\\" : "\\\n")
@@ -332,8 +332,7 @@ end
 # content, a list item or a table cell) becomes a span too. `<html lang>` is the
 # document language, which Quarto takes from its own `lang:` setting, so it
 # writes nothing. Inside a `<pre>` body every child stays verbatim.
-_md_declared_lang(n::Node) = (l = get(attrs(n), :lang, nothing);
-    l === nothing || l === false || isempty(string(l)) ? nothing : string(l))
+_md_declared_lang(n::Node) = (l = string(something(_attr(n, :lang), "")); isempty(l) ? nothing : l)
 _md_same_lang(a, b) = lowercase(a) == lowercase(b)
 function _md_lang_change(s::_MDStream, n::Node)
     lang = _md_declared_lang(n)
@@ -370,8 +369,8 @@ _md_scan_targets!(t, text) = (for mt in eachmatch(r"\]\(#([^\s)]+)", text); push
 
 # The id of `n` to write: its `id`, when a link of the document points at it.
 function _md_link_id(s::_MDStream, n::Node)
-    id = get(attrs(n), :id, nothing)
-    (id === nothing || id === false) && return nothing
+    id = _attr(n, :id)
+    id === nothing && return nothing
     # Keep the set lookup independent of equality methods for non-string keys.
     id = string(id)::AbstractString
     id in s.targets.links && return id
@@ -602,18 +601,11 @@ does among a node's children; there the `show` is called again instead.
 """
 function markdown_div(f, io::IO; id=nothing, class=nothing, attributes...)
     get(io, :md_verbatim, false) && return (f(io); nothing)
-    pairs = Pair{Symbol,String}[]
-    lang = nothing
-    for (k, v) in attributes
-        (v === nothing || v === false) && continue
-        key = _attr_symbol(k)
-        value = v === true ? "true" : string(v)
-        key === :lang && !isempty(value) && (lang = value)
-        push!(pairs, key => value)
-    end
-    classes = class === nothing || class === false ? String[] : split(string(class))
-    attrs = _md_attr_block(id === nothing || id === false ? nothing : string(id), classes, pairs...)
-    div = _MDDiv(f, attrs, lang)
+    # as for a node's attributes, so the div declares its language as a node does
+    div = Node(:div; id, class, attributes...)
+    given = filter(p -> !(first(p) in (:id, :class)), attrs(div))
+    block = _md_attr_block(_attr(div, :id), split(something(_attr(div, :class), "")), given...)
+    div = _MDDiv(f, block, _md_declared_lang(div))
     s = _md_stream(io)
     isnothing(s) ? _md_show(io, _md_mime, div) : _md_div(s, io, div)
     nothing
@@ -657,9 +649,8 @@ _md_recurse(io, m, node) = for c in children(node)
     _md_found(io) && break
     _md_child(io, m, c)
 end
-_child_fallback(io, m::MIME"text/markdown", xs::AbstractArray) = _md_show(io, m, xs)
-_child_fallback(io, ::MIME"text/markdown", c::AbstractString) = print(io, c)
-_child_fallback(io, ::MIME"text/markdown", c) = print(io, string(c))
+_show_text(io, ::MIME"text/markdown", x::AbstractString) = print(io, x)
+_show_elements(io::_MDStream, m, xs) = foreach(x -> _md_child(io, m, x), xs)
 
 # Outside a Markdown stream (a `<pre>` body) children are written verbatim.
 _md_child(io, m, c) = _show_child(io, m, c)
@@ -680,31 +671,87 @@ end
 _md_indent_text(s::_MDStream, c::AbstractString) =
     s.placed && s.newlines > 0 && !isempty(c) && all(_md_blank, c) && !get(s, :md_verbatim, false)
 
-# Inline formatting — written straight to io (no intermediate strings). These
-# fire for inline elements everywhere EXCEPT inside <pre>: its handler recurses
-# into the <code> child's own children, so _md is never dispatched on <code>
-# there and no backticks leak into the fenced block. Their content stays one
-# paragraph (a `div` inside a link card stays inside the link text).
-for t in (:strong, :b)
-    @eval _md(io, m, node::Node, ::Val{$(QuoteNode(t))}) =
-        (_md_open(io, "**"); _md_inline_recurse(io, m, node); _md_close(io, "**"))
+# Inline formatting — written straight to io (no intermediate strings). Its
+# content stays one paragraph (a `div` inside a link card stays inside the link
+# text). In a `<pre>` body nothing reads Markdown, so only the content is written.
+for (mark, tags) in ("**" => (:strong, :b), "*" => (:em, :i)), t in tags
+    @eval _md(io, m, node::Node, ::Val{$(QuoteNode(t))}) = _md_emphasis(io, m, node, $mark)
 end
-for t in (:em, :i)
-    @eval _md(io, m, node::Node, ::Val{$(QuoteNode(t))}) =
-        (_md_open(io, "*"); _md_inline_recurse(io, m, node); _md_close(io, "*"))
+# A `**` or `*` opens before content and closes after it only where no blank
+# separates them (`**Label: **x` is plain text with asterisks), so the blanks
+# that the content starts or ends with are written outside.
+function _md_emphasis(io, m, node, mark)
+    get(io, :md_verbatim, false) && return _md_recurse(io, m, node)
+    lead, content, tail = _md_split_blanks(node)
+    isempty(lead) || _md_child(io, m, lead)
+    isempty(children(content)) && return
+    _md_open(io, mark); _md_inline_recurse(io, m, content); _md_close(io, mark)
+    isempty(tail) || _md_child(io, m, tail)
+    nothing
 end
-_md(io, m, node::Node, ::Val{:code}) =
-    (_md_open(io, "`"); io.code += 1; _md_inline_recurse(io, m, node); io.code -= 1; _md_close(io, "`"))
+# The blanks that the strings at either end of `node`'s children start and end
+# with, and the node without them (itself when there are none).
+function _md_split_blanks(node)
+    any(c -> c isa AbstractString && (isempty(c) || isspace(first(c)) || isspace(last(c))), children(node)) ||
+        return "", node, ""
+    kids = filter(c -> !(c isa HyperscriptString), children(node))
+    lead = tail = ""
+    while !isempty(kids) && first(kids) isa AbstractString
+        text = lstrip(first(kids))
+        lead *= chopsuffix(first(kids), text)
+        isempty(text) || (kids[1] = text; break)
+        popfirst!(kids)
+    end
+    while !isempty(kids) && last(kids) isa AbstractString
+        text = rstrip(last(kids))
+        tail = chopprefix(last(kids), text) * tail
+        isempty(text) || (kids[end] = text; break)
+        pop!(kids)
+    end
+    lead, Node(tag(node), attrs(node), kids), tail
+end
+
+# A code span's delimiter is longer than any backtick run in its content, and
+# set off by a blank (which readers drop) when there is one.
+function _md(io, m, node::Node, ::Val{:code})
+    get(io, :md_verbatim, false) && return _md_recurse(io, m, node)
+    ticks = "`"^(_md_backticks(node) + 1)
+    _md_open(io, _md_code_open(ticks))
+    outer, io.code = io.code, ticks
+    _md_inline_recurse(io, m, node)
+    io.code = outer
+    _md_close(io, _md_code_close(ticks))
+end
+_md_code_open(ticks) = length(ticks) > 1 ? ticks * " " : ticks
+_md_code_close(ticks) = length(ticks) > 1 ? " " * ticks : ticks
+# The longest run of backticks in text, or in the text of a node.
+_md_backticks(text::AbstractString) = maximum(m -> length(m.match), eachmatch(r"`+", text); init=0)
+_md_backticks(node::Node) = maximum(_md_backticks, children(node); init=0)
+_md_backticks(_) = 0
 # An `<a>` that names no target is no link in Markdown. Without `href` (an
 # htmx-only `h.a("x"; hx_get=…)`) HTML has it represent its contents, and an
 # empty or bare `#` href is the usual placeholder on a script-driven link. It
 # renders its content like a `span` would, never as `[x]()` or `[x](#)`, which
 # Pandoc's Typst writer turns into links Typst refuses.
-_md_no_target(href) = href === nothing || href === false || (href isa AbstractString && href in ("", "#"))
+_md_no_target(href) = href === nothing || (href isa AbstractString && href in ("", "#"))
 function _md(io, m, node::Node, ::Val{:a})
-    href = get(attrs(node), :href, nothing)
+    href = _attr(node, :href)
     _md_no_target(href) && return _md_recurse(io, m, node)
-    _md_open(io, "["); _md_inline_recurse(io, m, node); _md_close(io, "](", href, ")")
+    _md_open(io, "["); _md_inline_recurse(io, m, node); _md_close(io, "](", _md_destination(href), ")")
+end
+# A link or image destination. A blank ends it, and so does a parenthesis without
+# its partner, so those are percent-encoded, as a browser requests them.
+function _md_destination(url)
+    url = string(url)
+    any(c -> isspace(c) || c in ('(', ')'), url) || return url
+    depth = 0
+    for c in url
+        depth += c == '(' ? 1 : c == ')' ? -1 : 0
+        depth < 0 && break
+    end
+    depth == 0 || (url = replace(url, '(' => "%28", ')' => "%29"))
+    # a browser drops line breaks and tabs from a URL
+    replace(url, r"[\t\r\n]" => "", ' ' => "%20")
 end
 # A line break waits for the content after it (see `_md_write_breaks!`). Inside
 # a table cell a newline would end the row, so the break stays inline HTML; a
@@ -717,9 +764,16 @@ _md(io, m, node::Node, ::Val{:br}) =
 # the heading's id when it writes one
 for lvl in 1:6
     @eval _md(io, m, node::Node, ::Val{$(QuoteNode(Symbol("h$lvl")))}; id=nothing) =
-        (_md_block_start(io); _md_open(io, $("#"^lvl * " "));
-         io.line += 1; _md_inline_recurse(io, m, node); io.line -= 1;
-         isnothing(id) || _md_close(io, " ", _md_attr_block(id)); println(io))
+        _md_heading(() -> _md_inline_recurse(io, m, node), io, $lvl; id)
+end
+function _md_heading(content, s, level; id=nothing)
+    _md_block_start(s)
+    _md_open(s, "#"^level * " ")
+    s.line += 1
+    content()
+    s.line -= 1
+    isnothing(id) || _md_close(s, " ", _md_attr_block(id))
+    println(s)
 end
 
 # Other containers: recurse transparently (inline elements, and table
@@ -749,8 +803,8 @@ function _md_list(s::_MDStream, m, node, kind, number)
     nothing
 end
 function _md_list_start(node)
-    v = get(attrs(node), :start, nothing)
-    (v === nothing || v === false) && return 1
+    v = _attr(node, :start)
+    v === nothing && return 1
     n = v isa Integer ? v : tryparse(Int, strip(string(v)))
     n isa Integer && 0 <= n <= 999_999_999 || throw(ArgumentError(
         "<ol start=$(repr(v))> has no Markdown form: a list number is an integer from 0 to 999999999"))
@@ -907,7 +961,7 @@ function _md(io, m, node::Node, ::Val{:header})
         _md_recurse(io, m, node)
         _md_end_line(io)
     else
-        _md_open(io, "### "); io.line += 1; _md_recurse(io, m, node); io.line -= 1; println(io)
+        _md_heading(() -> _md_recurse(io, m, node), io, 3)
     end
 end
 
@@ -960,13 +1014,7 @@ end
 # Fence for a <pre> block: CommonMark requires the opening/closing fence to be
 # longer than any backtick run inside, so a body containing its own fenced
 # block survives as one code block instead of closing the outer fence early.
-function _md_fence(text)
-    longest = 0
-    for mt in eachmatch(r"`+", text)
-        longest = max(longest, length(mt.match))
-    end
-    repeat("`", max(3, longest + 1))
-end
+_md_fence(text) = "`"^max(3, _md_backticks(text) + 1)
 
 function _md(io, m, node::Node, ::Val{:pre})
     lang = ""
@@ -974,8 +1022,7 @@ function _md(io, m, node::Node, ::Val{:pre})
     for c in children(node)
         if c isa Node && tag(c) === :code
             code_node = c
-            cls = get(attrs(c), :class, "")
-            lm = match(r"language-(\S+)", string(cls))
+            lm = match(r"language-(\S+)", string(something(_attr(c, :class), "")))
             isnothing(lm) || (lang = lm[1])
             break
         end
@@ -994,8 +1041,7 @@ _md(io, m, node::Node, ::Val{:hr})    = (_md_block_start(io); println(io, "---")
 _md(io, m, node::Node, ::Val{:table}) = _table_to_markdown(io, node)
 
 # <title> → top-level heading (so a full page with <head><title>X</title></head> renders as "# X")
-_md(io, m, node::Node, ::Val{:title}) =
-    (_md_block_start(io); _md_open(io, "# "); io.line += 1; _md_inline_recurse(io, m, node); io.line -= 1; println(io))
+_md(io, m, node::Node, ::Val{:title}) = _md_heading(() -> _md_inline_recurse(io, m, node), io, 1)
 
 # <blockquote> → "> "-prefixed lines
 function _md(io, m, node::Node, ::Val{:blockquote})
@@ -1017,12 +1063,11 @@ end
 # fails). GFM and Julia Markdown show the attribute as text. Its id is an anchor
 # in front of it, since Pandoc's Typst writer drops an image's own id.
 function _md(io, m, node::Node, ::Val{:img})
-    a = attrs(node)
-    src = get(a, :src, "")
+    src = string(something(_attr(node, :src), ""))
     isempty(src) && return
-    print(io, "![](", src, ")")
-    alt = get(a, :alt, nothing)
-    (alt === nothing || alt === false) || print(io, _md_attr_block(nothing, :alt => alt))
+    print(io, "![](", _md_destination(src), ")")
+    alt = _attr(node, :alt)
+    isnothing(alt) || print(io, _md_attr_block(nothing, :alt => alt))
 end
 
 # <figure> → Quarto fenced div.  Blank lines before/after guarantee
@@ -1039,8 +1084,7 @@ end
 # paragraph.  Nested <figure> nodes recurse into their own `:::` blocks
 # (Quarto subfigures).
 function _md(io, m, node::Node, ::Val{:figure})
-    a = attrs(node)
-    id = get(a, :id, nothing)
+    id = _attr(node, :id)
     caption_node = nothing
     content = Any[]
     for c in children(node)
@@ -1121,8 +1165,8 @@ end
 # `colspan` below 1, counts as 1, and `rowspan="0"` runs to the end of its
 # row group.
 function _md_span_attr(c::Node, key::Symbol)
-    v = get(attrs(c), key, nothing)
-    n = v === nothing || v === false ? nothing : tryparse(Int, strip(string(v)))
+    v = _attr(c, key)
+    n = v === nothing ? nothing : tryparse(Int, strip(string(v)))
     key === :rowspan ? (n === nothing || n < 0 ? 1 : n == 0 ? typemax(Int) : min(n, 65534)) :
         (n === nothing || n < 1 ? 1 : min(n, 1000))
 end

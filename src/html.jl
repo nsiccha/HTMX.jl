@@ -1,8 +1,9 @@
-# HTML entity escaping for `&`, `"`, `'`, `<`, `>` (formerly `Cobweb.escape`).
+# HTML entity escaping for `&`, `"`, `'`, `<`, `>`.
 const _ESCAPE_PAIRS = ('&' => "&amp;", '"' => "&quot;", '\'' => "&#39;", '<' => "&lt;", '>' => "&gt;")
 escape(x::AbstractString) = replace(x, _ESCAPE_PAIRS...)
 _escape(io::IO, x::AbstractString, pairs) = replace(io, x, pairs...)
 _html_escape(io::IO, x::AbstractString) = _escape(io, x, _ESCAPE_PAIRS)
+_show_text(io, ::MIME"text/html", x::AbstractString) = _html_escape(io, x)
 
 function Base.show(io::IO, m::MIME"text/html", n::Node)
     a, kids = attrs(n), children(n)
@@ -18,7 +19,7 @@ function Base.show(io::IO, m::MIME"text/html", n::Node)
         end
         # Omit string-valued "false" ONLY for true boolean attributes; for
         # enumerated/ARIA attributes "false" is meaningful and must render.
-        v == "false" && k in _BOOLEAN_ATTRS && continue
+        (_given(v) === nothing || v == "false" && k in _BOOLEAN_ATTRS) && continue
         print(io, ' ', k, '=', '"')
         _html_escape(io, string(v))
         print(io, '"')
@@ -27,7 +28,7 @@ function Base.show(io::IO, m::MIME"text/html", n::Node)
         _html_hyperscript(io, a, kids, has_script)
     print(io, '>')
     for child in kids
-        _html_child(io, m, child)
+        _show_child(io, m, child)
     end
     tag(n) in VOID_ELEMENTS || print(io, "</", tag(n), '>')
 end
@@ -46,6 +47,3 @@ function _html_hyperscript(io, a, kids, has_script)
     end
     print(io, '"')
 end
-_html_child(io, m, child::Node) = show(io, m, child)
-_html_child(io, m, ::HyperscriptString) = nothing
-_html_child(io, m, child) = showable(m, child) ? show(io, m, child) : _html_escape(io, string(child))

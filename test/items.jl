@@ -543,17 +543,18 @@ and one final wrap, including when a nested array defines its own conversion.
 end
 
 """
-Foreign HTML children observe the same stream position in an array element as
-in a standalone rendering. Shorter later nodes never inherit earlier bytes.
+A node renders in an array as it does alone, and an error in one reaches the
+caller instead of a partial response.
 """
 @testitem "auto - node arrays preserve independent rendering" setup=[HTMXTestHelpers] tags=[:unit, :auto] begin
-    struct PositionChild end
-    Base.show(io::IO, ::MIME"text/html", ::PositionChild) = print(io, position(io))
-    nodes = [h.p(repeat("long", 100)), h.p(PositionChild()), h.div(),
-             h.span(PositionChild()), h.p("é & <x>")]
+    nodes = [h.p(repeat("long", 100)), h.div(), h.p("é & <x>")]
     @test auto(nodes; wrap=identity) == join(repr.(Ref(MIME"text/html"()), nodes), "\n")
-    @test auto([h.p(PositionChild()), h.p(PositionChild())]; wrap=identity) ==
-        "<p>3</p>\n<p>3</p>"
+
+    struct Failing end
+    Base.show(::IO, ::MIME"text/html", ::Failing) = error("no HTML")
+    calls = Ref(0)
+    @test_throws "no HTML" auto([h.p("a"), h.p(Failing())]; wrap=x -> (calls[] += 1; x))
+    @test calls[] == 0
 end
 
 # ================================================================
@@ -627,6 +628,119 @@ must never choose HTMX's sibling rendering for a numeric vector.
             "<text style=\"p\"><text>custom</text></text>"
     end
     check_display()
+end
+
+"""
+A node rebuilt from its parts may hold what the builders splice or leave out:
+nested collections, `nothing`, and `nothing`/`false` attributes. Every format
+renders it as the built node, and only HTML carries hyperscript.
+"""
+@testitem "rebuilt nodes render as built ones in every format" setup=[HTMXTestHelpers] tags=[:unit, :nodes, :markdown, :hxml] begin
+    using OrderedCollections: OrderedDict
+    parts(tag, attrs, kids) = Node(tag, OrderedDict{Symbol,Any}(attrs...), collect(Any, kids))
+    kids = ("a", h.b("x"), " y", 2)
+    built = h.div(kids...)
+    for rebuilt in (parts(:div, (), (Any[kids...],)), parts(:div, (), (kids, nothing)),
+                    parts(:div, (:id => nothing, :lang => false), (x for x in kids)))
+        for format in (html, to_md, hxml)
+            @test format(rebuilt) == format(built)
+        end
+    end
+    @test html(parts(:input, (:checked => false, :id => nothing, :value => "v"), ())) ==
+        html(h.input(; checked=false, id=nothing, value="v")) == "<input value=\"v\">"
+    @test to_md(parts(:figure, (:id => false,), ("x",))) == to_md(h.figure("x"))
+    @test to_md(parts(:a, (:href => nothing,), ("x",))) == to_md(h.a("x")) == "x"
+    @test hxml(parts(:a, (:href => false, :class => nothing), ("x",))) == hxml(h.a("x"))
+
+    script = HTMX.HyperscriptString("on click log 'x'")
+    @test to_md(h.div(script, "text")) == "text"
+    @test to_md(h.a(script, "text"; href="/x")) == "[text](/x)"
+    @test hxml(h.div(script, "text")) == hxml(h.div("text"))
+end
+
+"""
+The builders splice vectors and keep a matrix as one child. HTML writes that
+child as its text, Markdown and Hyperview XML write its elements.
+"""
+@testitem "a matrix child is text in HTML and its elements elsewhere" setup=[HTMXTestHelpers] tags=[:unit, :nodes, :markdown, :hxml] begin
+    matrix = [1 2; 3 4]
+    @test html(h.div(matrix)) == "<div>[1 2; 3 4]</div>"
+    @test to_md(h.div(matrix)) == "1324"
+    @test hxml(h.div(matrix)) == hxml(h.div(1, 3, 2, 4))
+    mixed = Any[h.b("x") "y"]
+    @test to_md(h.div(mixed)) == "**x**y"
+    @test hxml(h.div(mixed)) == hxml(h.div(h.b("x"), "y"))
+    @test to_md(h.div(zeros(Int, 0, 2))) == ""
+end
+
+"""
+A type may offer a format for some of its values only (`Base.showable`). A
+child that declines the format is written as text in all three.
+"""
+@testitem "children that decline a format are written as text" setup=[HTMXTestHelpers] tags=[:unit, :nodes, :markdown, :hxml, :mime] begin
+    struct Sometimes
+        on::Bool
+    end
+    Base.show(io::IO, x::Sometimes) = print(io, "plain")
+    for (m, text) in ((MIME"text/html", "<i>rich</i>"), (MIME"text/markdown", "*rich*"),
+                      (MIME"application/vnd.hyperview+xml", "<text>rich</text>"))
+        @eval Base.show(io::IO, ::$m, x::Sometimes) = print(io, $text)
+        @eval Base.showable(::$m, x::Sometimes) = x.on
+    end
+    @test html(h.p(Sometimes(true), Sometimes(false))) == "<p><i>rich</i>plain</p>"
+    @test to_md(h.p(Sometimes(true), Sometimes(false))) == "*rich*plain\n\n"
+    @test hxml(h.p(Sometimes(true), Sometimes(false))) ==
+        "<text style=\"p\"><text>rich</text>plain</text>"
+end
+
+"""
+Emphasis marks hug their content: Markdown reads `**Label: **x` as text with
+asterisks, so blanks at either end go outside. Nothing inside a `<pre>` body is
+Markdown, so there only the content is written.
+"""
+@testitem "markdown - emphasis marks touch their content" setup=[HTMXTestHelpers] tags=[:unit, :markdown] begin
+    @test to_md(h.p(h.strong("Label: "), "x")) == "**Label:** x\n\n"
+    @test to_md(h.div("Offers close", h.strong(" (no bid from us)"))) == "Offers close **(no bid from us)**"
+    @test to_md(h.p("a", h.em(" b "), "c")) == "a *b* c\n\n"
+    @test to_md(h.p(h.b("Total: ", 3), " items")) == "**Total: 3** items\n\n"
+    @test to_md(h.p("x ", h.strong("a ", h.em("b "), "c "), "d")) == "x **a *b* c** d\n\n"
+    @test to_md(h.p("a", h.strong(" ", ""), "b", h.em(), "c")) == "a bc\n\n"
+    @test to_md(h.p(h.strong(HTMX.HyperscriptString("on click"), " x "), "y")) == "**x** y\n\n"
+    @test to_md(h.div(h.p("a"), h.strong(" b"))) == "a\n\n**b**"
+    node = h.strong("Label: ")
+    to_md(node)
+    @test HTMX.children(node) == ["Label: "]
+
+    @test to_md(h.pre(h.code("x = ", h.strong("y"), h.em(" z"), h.span(h.code("w"))))) ==
+        "```\nx = y zw\n```\n"
+end
+
+"""
+A code span's delimiter is longer than the backtick runs in its content, also
+where a hard break closes and reopens the span.
+"""
+@testitem "markdown - code spans hold backticks" setup=[HTMXTestHelpers] tags=[:unit, :markdown] begin
+    @test to_md(h.code("plain")) == "`plain`"
+    @test to_md(h.code("run(`ls`)")) == "`` run(`ls`) ``"
+    @test to_md(h.code("`x`")) == "`` `x` ``"
+    @test to_md(h.code(h.span("a``b"), "`c")) == "``` a``b`c ```"
+    @test to_md(h.code("a`", h.br(), "b")) == "`` a` ``\\\n`` b ``"
+    @test to_md(h.p("a", h.br(), h.code("b"))) == "a\\\n`b`\n\n"
+end
+
+"""
+A blank or an unpaired parenthesis would end a link or image destination, so
+those are percent-encoded. Any other destination is written as it is.
+"""
+@testitem "markdown - destinations stay in one piece" setup=[HTMXTestHelpers] tags=[:unit, :markdown] begin
+    @test to_md(h.a("x"; href="/s?q=a b")) == "[x](/s?q=a%20b)"
+    @test to_md(h.a("x"; href="/f(1")) == "[x](/f%281)"
+    @test to_md(h.a("x"; href="/a)b(")) == "[x](/a%29b%28)"
+    @test to_md(h.a("x"; href="/a\n b")) == "[x](/a%20b)"
+    @test to_md(h.img(src="/a b.png")) == "![](/a%20b.png)"
+    for url in ("/x", "https://e.org/a_(b)", "/s?q=a%20b&c=ü", "#t(1)")
+        @test to_md(h.a("x"; href=url)) == "[x]($url)"
+    end
 end
 
 """
@@ -1141,9 +1255,14 @@ including inside lists and blockquotes. Inline containers never introduce a pre.
 
     payload = "<x> & 'quoted'\n  indented"
     escaped = "&lt;x&gt; &amp; &#39;quoted&#39;\n  indented"
-    block_html = "<pre><code>$escaped</code></pre>"
-    for source in ("```\n$payload\n```", "    " * replace(payload, "\n" => "\n    "),
-                   "```julia\n$payload\n```", "```unfamiliar-language\n$payload\n```")
+    block(class="") = "<pre><code$class>$escaped</code></pre>"
+    labelled(language) = block(" class=\"language-$language\"")
+    for (source, block_html) in (
+            "```\n$payload\n```" => block(),
+            "    " * replace(payload, "\n" => "\n    ") => block(),
+            "```julia\n$payload\n```" => labelled("julia"),
+            "```unfamiliar-language\n$payload\n```" => labelled("unfamiliar-language"),
+            "```jldoctest name; output = false\n$payload\n```" => labelled("jldoctest"))
         ast = Markdown.parse(source)
         before = deepcopy(ast)
         @test only(ast.content) isa Markdown.Code
@@ -1153,6 +1272,7 @@ including inside lists and blockquotes. Inline containers never introduce a pre.
         roundtrip = only(Markdown.parse(to_md(md_to_node(ast))).content)
         @test roundtrip isa Markdown.Code
         @test roundtrip.code == payload
+        @test html(md_to_node(roundtrip)) == block_html
         @test repr(ast) == repr(before)
     end
 
@@ -1184,7 +1304,7 @@ including inside lists and blockquotes. Inline containers never introduce a pre.
     # Reuse the very same AST leaf in either context; neither conversion mutates it.
     for language in ("", "julia", "unfamiliar-language")
         code = Markdown.Code(language, payload)
-        @test html(md_to_node(code)) == block_html
+        @test html(md_to_node(code)) == (isempty(language) ? block() : labelled(language))
         @test html(md_to_node(Markdown.Paragraph(Any[code]))) == "<p><code>$escaped</code></p>"
         @test code.language == language
         @test code.code == payload
@@ -1202,7 +1322,39 @@ covering ampersands, quotes, apostrophes, and angle brackets.
     @test html(md_to_node("`$payload`")) ==
         "<div><p><code>$escaped</code></p></div>"
     @test html(md_to_node("```html\n$payload\n```")) ==
-        "<div><pre><code>$escaped</code></pre></div>"
+        "<div><pre><code class=\"language-html\">$escaped</code></pre></div>"
+end
+
+"""
+Admonitions and footnotes have the structure of Markdown.jl's own HTML, so its
+styles and links apply, and their content is converted like any other.
+"""
+@testitem "md_to_node - admonitions and footnotes" setup=[HTMXTestHelpers] tags=[:unit, :markdown, :parser, :escaping] begin
+    import Markdown
+
+    source = """
+    !!! warning "Mind <this>"
+        Body *text*
+
+        - item
+
+    See [^1].
+
+    [^1]: The `note`.
+    """
+    ast = Markdown.parse(source)
+    @test html(md_to_node(ast)) == "<div>" *
+        "<div class=\"admonition warning\"><p class=\"admonition-title\">Mind &lt;this&gt;</p>" *
+        "<p>Body <em>text</em></p><ul><li><p>item</p></li></ul></div>" *
+        "<p>See <a href=\"#footnote-1\" class=\"footnote\">[1]</a>.</p>" *
+        "<div class=\"footnote\" id=\"footnote-1\"><p class=\"footnote-title\">1</p>" *
+        "<p>The <code>note</code>.</p></div></div>"
+    # Markdown.jl writes the title without escaping it
+    normal(x) = replace(x, "\n" => "", r"^<div[^>]*>" => "<div>", "&lt;this&gt;" => "<this>")
+    @test normal(html(md_to_node(ast))) == normal(repr("text/html", ast))
+    # the footnote is the target its reference links to in Markdown, too
+    markdown = to_md(md_to_node(ast))
+    @test occursin("[[1]](#footnote-1)", markdown) && occursin("::: {#footnote-1}", markdown)
 end
 
 """
@@ -2271,6 +2423,70 @@ into the consumer-owned `doc/screen/styles/body` envelope.
         "</styles>"
     doc = "<doc><screen>" * styles * "<body>" * fragment * "</body></screen></doc>"
     @test well_formed_xml(doc)
+end
+
+"""
+Quotes in a literal are written as in any string macro, and interpolation and
+escapes are those of an ordinary string.
+"""
+@testitem "@__str quotes and interpolation" setup=[HTMXTestHelpers] tags=[:unit, :hyperscript] begin
+    x, id = 3, "menu"
+    @test _"put \"hi\" into me".data == "put \"hi\" into me"
+    @test _"""put "hi" into me""".data == "put \"hi\" into me"
+    @test _"tail \"".data == "tail \""
+    @test _"end\\".data == "end\\"
+    @test _"add .a to #$id then log $(x + 1)".data == "add .a to #menu then log 4"
+    @test _"""log "$(string("a", ')', "b"))" then log 'ü'""".data == "log \"a)b\" then log 'ü'"
+    @test _"cost \$5\nnext".data == "cost \$5\nnext"
+    @test _"".data == ""
+    @test occursin("put &quot;hi&quot; into me\"", html(h.p(_"put \"hi\" into me")))
+end
+
+"""
+`hx-trigger` lists events with filters and modifiers. Each becomes a behavior
+with Hyperview's name for the event; only its delay carries over.
+"""
+@testitem "hxml - triggers and swaps with modifiers" setup=[HTMXTestHelpers] tags=[:unit, :hxml, :navigation] begin
+    behaviors(; kw...) = [Dict(Symbol(m[1]) => m[2] for m in eachmatch(r"([\w-]+)=\"([^\"]*)\"", b.match))
+                          for b in eachmatch(r"<behavior [^>]*/>", hxml(h.div("x"; hx_get="/g", kw...)))]
+    triggers(t) = [(b[:trigger], get(b, :delay, nothing)) for b in behaviors(hx_trigger=t)]
+    for (source, expected) in (
+            "click" => [("press", nothing)], "" => [("press", nothing)],
+            "every 2s" => [("interval", "2000")], "every 500ms" => [("interval", "500")],
+            "load, every 1.5s [shown()]" => [("load", nothing), ("interval", "1500")],
+            "click delay:500ms once" => [("press", "500")],
+            "click[ctrlKey, f(a[0], 1)] delay:1s, refresh" => [("press", "1000"), ("refresh", nothing)],
+            "revealed" => [("visible", nothing)], "intersect once threshold:0.5" => [("visible", nothing)])
+        @test triggers(source) == expected
+    end
+    action(; kw...) = only(behaviors(; kw...))[:action]
+    @test action(hx_swap="outerHTML swap:1s settle:2s") == action(hx_swap="outerHTML") == "replace"
+    @test action(hx_swap="beforeend scroll:bottom") == "append"
+    @test action(hx_push_url="false") == action() == "replace-inner"
+    @test action(hx_push_url=true) == action(hx_push_url="/url") == "push"
+end
+
+"""
+A `<switch>`'s `value` is its state, and `<option selected>` starts selected. A
+form's request reaches its submit controls, through a nested form without one,
+and ends with the form.
+"""
+@testitem "hxml - form state and requests" setup=[HTMXTestHelpers] tags=[:unit, :hxml, :forms] begin
+    for type in ("checkbox", "radio")
+        @test hxml(h.input(; type, name="a", value="7", checked=true)) ==
+            "<switch style=\"switch\" name=\"a\" value=\"on\" />"
+        @test hxml(h.input(; type, name="a", value="7", checked="false")) ==
+            "<switch style=\"switch\" name=\"a\" />"
+    end
+    select = hxml(h.select(h.option("A"; value="a"), h.option("B"; value="b", selected=true); name="s"))
+    @test occursin("value=\"b\" selected=\"true\"", select) && count("selected", select) == 1
+    @test startswith(select, "<select-single ")
+    @test startswith(hxml(h.select(h.option("A"); multiple=true)), "<select-multiple ")
+
+    submits(node) = [m[1] for m in eachmatch(r"href=\"([^\"]*)\" verb=\"POST\"", hxml(node))]
+    form = h.form(h.form(h.button("in")), h.form(h.button("own"); hx_post="/own"),
+                  h.button("out"), h.input(type="submit"); hx_post="/p")
+    @test submits(h.div(form, h.button("after"))) == ["/p", "/own", "/p", "/p"]
 end
 
 """

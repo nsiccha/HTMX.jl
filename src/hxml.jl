@@ -29,8 +29,6 @@
 # (p small span strong em code pre h1..h6 li a label header … th td), plus
 # whatever `class` tokens the app uses.
 
-const _hxml_mime = MIME"application/vnd.hyperview+xml"()
-
 # HXML is a text format (an XML dialect), exactly like text/html and
 # text/markdown — both of which Base already registers as text mimes (which is
 # why `repr("text/html", node)` returns a String). Base doesn't know this vendor
@@ -42,7 +40,6 @@ Base.istextmime(::MIME{Symbol("application/vnd.hyperview+xml")}) = true
 # XML escaping for element text and double-quoted attribute values. Note the
 # apostrophe → &apos; (XML), distinct from the HTML serializer's &#39;.
 const _XML_ESCAPE_PAIRS = ('&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;", '\'' => "&apos;")
-_xml_escape(x::AbstractString) = replace(x, _XML_ESCAPE_PAIRS...)
 _xml_escape(io::IO, x::AbstractString) = _escape(io, x, _XML_ESCAPE_PAIRS)
 
 # Only HTMX content opts into HXML display. Raw is trusted HTML, so it
@@ -55,10 +52,7 @@ Base.show(io::IO, m::MIME"application/vnd.hyperview+xml", xs::AbstractArray{Node
 # Node: dispatch by tag via _hxml(io, m, node, ::Val{tag}).
 Base.show(io::IO, m::MIME"application/vnd.hyperview+xml", n::Node) = _hxml(io, m, n, Val(tag(n)))
 
-_child_fallback(io, m::MIME"application/vnd.hyperview+xml", xs::AbstractArray) =
-    foreach(x -> _show_child(io, m, x), xs)
-_child_fallback(io, ::MIME"application/vnd.hyperview+xml", c::AbstractString) = _xml_escape(io, c)
-_child_fallback(io, ::MIME"application/vnd.hyperview+xml", c) = _xml_escape(io, string(c))
+_show_text(io, ::MIME"application/vnd.hyperview+xml", x::AbstractString) = _xml_escape(io, x)
 
 # Default: recurse transparently (unknown tags fall here, like _md's default).
 _hxml(io, m, node::Node, ::Val) = _hxml_recurse(io, m, node)
@@ -115,10 +109,9 @@ _hxml_view_child(io, m, c::Union{AbstractString,Node}, run) =
 # else is text and joins the run. Empty output writes nothing and leaves the run
 # as it was.
 function _hxml_view_child(io, m, c, run)
-    # A retained array can mix text and standalone elements. Place each
-    # child as usual unless the array supplies its own HXML representation.
-    c isa AbstractArray && !applicable(show, io, m, c) &&
-        return _hxml_view_items(io, m, c, run)
+    # A retained collection can mix text and standalone elements. Place each
+    # child as usual unless the collection has its own HXML representation.
+    _by_element(m, c) && !showable(m, c) && return _hxml_view_items(io, m, c, run)
     s = sprint(_show_child, m, c; context=io)
     isempty(s) && return run
     run = _hxml_run(io, run, !_hxml_markup(strip(s)))
@@ -134,7 +127,7 @@ _hxml_run(io, run, inline) =
 # Print the style="…" attribute: the tag-derived style id (or nothing) followed
 # by any `class` tokens, space-joined. Emits nothing when both are absent.
 function _hxml_print_style(io, node, styleid)
-    cls = get(attrs(node), :class, nothing)
+    cls = _attr(node, :class)
     (styleid === nothing && cls === nothing) && return
     print(io, " style=\"")
     need_sep = false
@@ -164,7 +157,10 @@ function _xml_attribute(io, key, value)
     _xml_escape(io, string(value))
     print(io, '"')
 end
-_hxml_print_id(io, node) = _xml_attribute(io, :id, get(attrs(node), :id, nothing))
+_hxml_print_id(io, node) = _xml_attribute(io, :id, _attr(node, :id))
+
+# The named attributes that HXML spells as HTML does, for `_hxml_open`'s `extra`.
+_hxml_given(node, keys...) = map(key -> key => _attr(node, key), keys)
 
 # Open tag: <hxtag id=… style=… extra…>. `extra` = pairs of (name, value); each
 # value is XML-escaped, and a `nothing` value skips the attribute. `selfclose`
@@ -197,7 +193,7 @@ end
 
 # --- hx-* → <behavior> : the HTMX → Hyperview action bridge (decision 1laq0z0, part 4) ---
 
-# hx-swap → Hyperview action. HTMX's default swap is innerHTML → replace-inner.
+# hx-swap style → Hyperview action. HTMX's default swap is innerHTML → replace-inner.
 const _HX_SWAP_ACTION = Dict(
     "innerHTML" => "replace-inner", "outerHTML" => "replace",
     "beforeend" => "append", "afterbegin" => "prepend",
@@ -211,51 +207,62 @@ const _HX_VERB_ATTRS = (
 
 _strip_hash(s) = startswith(s, '#') ? s[nextind(s, 1):end] : s
 
-# HTMX trigger → Hyperview trigger. Polling ("every 2s") → interval; the delay
-# is parsed separately by `_hxml_delay`.
-function _hxml_trigger(t)
-    t === nothing && return "press"
-    s = strip(string(t))
-    startswith(s, "every") && return "interval"
-    s == "click" ? "press" : s   # load / refresh / visible pass through
+# HTMX event → Hyperview trigger. Any other (load, refresh, visible, …) keeps its
+# name.
+const _HX_TRIGGER = Dict(
+    "click" => "press", "every" => "interval", "revealed" => "visible", "intersect" => "visible",
+)
+# The (trigger, delay in milliseconds or nothing) of each event `hx-trigger`
+# lists: `load, every 2s`, `click[ctrlKey] delay:500ms`; a press when it lists
+# none. A filter in brackets is JavaScript, which the client does not run, so an
+# event is taken without it. Of the modifiers only `delay` has a Hyperview
+# counterpart.
+const _HXMLTrigger = Tuple{String,Union{Nothing,String}}
+const _HXML_PRESS = _HXMLTrigger[("press", nothing)]
+function _hxml_triggers(node)
+    listed = _attr(node, Symbol("hx-trigger"))
+    listed === nothing && return _HXML_PRESS
+    triggers = _HXMLTrigger[]
+    for event in eachmatch(r"([^\s,\[]+)(\[(?:[^][]|(?2))*\])?([^,]*)", string(listed))
+        name, _, rest = event
+        delay = name == "every" ? r"^\s*([\d.]+)(ms|s)?" : r"\bdelay:([\d.]+)(ms|s)?"
+        push!(triggers, (get(_HX_TRIGGER, name, name), _hxml_delay(delay, rest)))
+    end
+    isempty(triggers) ? _HXML_PRESS : triggers
 end
-# Parse a "<n>s" / "<n>ms" delay out of an interval trigger → milliseconds.
-function _hxml_delay(t)
-    t === nothing && return nothing
-    mt = match(r"every\s+([\d.]+)\s*(ms|s)?", strip(string(t)))
-    mt === nothing && return nothing
-    n = parse(Float64, mt.captures[1])
-    ms = mt.captures[2] == "ms" ? n : n * 1000
-    string(round(Int, ms))
+function _hxml_delay(pattern, text)
+    m = match(pattern, text)
+    m === nothing ? nothing : string(round(Int, parse(Float64, m[1]) * (m[2] == "ms" ? 1 : 1000)))
 end
 
-# Resolve (href, verb, action, target) from a node's hx-* attrs, honouring a
-# fallback href (a plain <a>) and a default action; target is #-stripped.
-# Returns all-nothing when the node carries no hx-verb and no fallback.
-function _hx_request(a; default_action="replace-inner", fallback_href=nothing)
-    href = nothing; verb = nothing
-    for (k, v) in _HX_VERB_ATTRS
-        hv = get(a, k, nothing)
-        hv === nothing || (href = string(hv); verb = v; break)
+# What a behavior asks for. Concrete fields keep its writer free of dynamic calls.
+struct _HXMLRequest
+    href::String
+    verb::String
+    action::String
+    target::Union{Nothing,String}
+end
+# The request of a node's hx-* attributes, else of a fallback href (a plain <a>),
+# or nothing without either. The target loses its `#`. `hx-swap` may go on with
+# modifiers (`outerHTML swap:300ms`); its first word is the swap style.
+function _hx_request(node; default_action="replace-inner", fallback_href=nothing)
+    href, verb = fallback_href, "GET"
+    for (key, method) in _HX_VERB_ATTRS
+        url = _attr(node, key)
+        url === nothing || ((href, verb) = (url, method); break)
     end
-    if href === nothing
-        fallback_href === nothing && return (nothing, nothing, nothing, nothing)
-        href = string(fallback_href); verb = "GET"
-    end
-    swap = get(a, Symbol("hx-swap"), nothing)
-    push = get(a, Symbol("hx-push-url"), nothing)
-    action = swap !== nothing ? get(_HX_SWAP_ACTION, string(swap), "replace-inner") :
-             push !== nothing ? "push" : default_action
-    tgt = get(a, Symbol("hx-target"), nothing)
-    target = tgt === nothing ? nothing : _strip_hash(string(tgt))
-    (href, verb, action, target)
+    href === nothing && return nothing
+    swap, target = _attr(node, Symbol("hx-swap")), _attr(node, Symbol("hx-target"))
+    action = swap !== nothing ? get(_HX_SWAP_ACTION, match(r"\S*", string(swap)).match, "replace-inner") :
+             _flag(node, Symbol("hx-push-url")) ? "push" : default_action
+    _HXMLRequest(string(href), verb, action, target === nothing ? nothing : _strip_hash(string(target)))
 end
 
-# Emit a <behavior/> child from the node's hx-* attrs, a fallback href (plain
-# <a>), or an inherited form-submit request (a submit control inside a <form>).
-# None present → nothing (the element is non-interactive). The `trigger` is
-# always taken from the node itself (a submit presses; a poll intervals), even
-# when the rest of the request is inherited from the form.
+# Emit a <behavior/> child for each of the node's triggers, with the request of
+# its hx-* attrs, a fallback href (plain <a>), or the enclosing form's (a submit
+# control inside a <form>). None present → nothing (the element is
+# non-interactive). The triggers are always the node's own (a submit presses; a
+# poll intervals), even when the request is inherited from the form.
 # Emit <behavior/> markup from resolved fields — the single behavior emitter,
 # shared by the implicit hx-* derivation and the explicit h.behavior(...) tag so
 # both serialize identically. Self-closing leaf; href omits when absent (back /
@@ -272,14 +279,12 @@ function _hxml_behavior_tag(io; trigger, action, href=nothing, verb=nothing, tar
 end
 
 function _hxml_behavior(io, node; default_action="replace-inner", fallback_href=nothing, fallback_form=nothing)
-    a = attrs(node)
-    href, verb, action, target = _hx_request(a; default_action, fallback_href)
-    if href === nothing
-        fallback_form === nothing && return
-        href, verb, action, target = fallback_form
+    request = _hx_request(node; default_action, fallback_href)
+    request === nothing && (request = fallback_form)
+    request === nothing && return
+    for (trigger, delay) in _hxml_triggers(node)
+        _hxml_behavior_tag(io; trigger, request.href, request.verb, request.action, request.target, delay)
     end
-    trig = get(a, Symbol("hx-trigger"), nothing)
-    _hxml_behavior_tag(io; trigger=_hxml_trigger(trig), action, href, verb, target, delay=_hxml_delay(trig))
 end
 
 # <behavior> as an explicit tag: h.behavior(action=…, trigger=…, href=…, verb=…,
@@ -288,15 +293,10 @@ end
 # new/close — rather than hand-writing HXML. Shares _hxml_behavior_tag, so
 # explicit and html-derived behaviors serialize identically. trigger defaults to
 # press, action to push.
-_hxml(io, m, node::Node, ::Val{:behavior}) = let a = attrs(node)
-    _hxml_behavior_tag(io;
-        trigger = something(get(a, :trigger, nothing), "press"),
-        action  = something(get(a, :action, nothing), "push"),
-        href    = get(a, :href, nothing),
-        verb    = get(a, :verb, nothing),
-        target  = get(a, :target, nothing),
-        delay   = get(a, :delay, nothing))
-end
+_hxml(io, m, node::Node, ::Val{:behavior}) = _hxml_behavior_tag(io;
+    trigger = something(_attr(node, :trigger), "press"),
+    action  = something(_attr(node, :action), "push"),
+    _hxml_given(node, :href, :verb, :target, :delay)...)
 
 # === Section A: direct element maps ===
 
@@ -328,7 +328,7 @@ end
 # <a> → inline <text> + a push behavior (navigation). A plain href with no hx-*
 # still navigates; an hx-swap/hx-target on the <a> overrides the action.
 _hxml(io, m, node::Node, ::Val{:a}) =
-    _hxml_text(io, m, node, "a"; default_action="push", fallback_href=get(attrs(node), :href, nothing))
+    _hxml_text(io, m, node, "a"; default_action="push", fallback_href=_attr(node, :href))
 
 # <br> → newline within the current text run; <hr> → a styled divider view.
 _hxml(io, m, node::Node, ::Val{:br}) = print(io, "\n")
@@ -339,12 +339,12 @@ _hxml(io, m, node::Node, ::Val{:hr}) = (_hxml_open(io, node, "view"; styleid="hr
 # <button> → tappable <text> + behavior. Its own hx-* wins; otherwise it submits
 # the enclosing <form> (if any) via the inherited form-submit target.
 _hxml(io, m, node::Node, ::Val{:button}) =
-    _hxml_text(io, m, node, "button"; fallback_form=_hxml_form_submit())
+    _hxml_text(io, m, node, "button"; fallback_form=_HXML_FORM_REQUEST[])
 
 # <img> → self-closing <image source=…> (Hyperview uses `source`, not `src`).
 _hxml(io, m, node::Node, ::Val{:img}) =
     _hxml_open(io, node, "image"; styleid="img", selfclose=true,
-        extra=(("source", get(attrs(node), :src, nothing)),))
+        extra=(:source => _attr(node, :src),))
 
 # --- forms ---
 
@@ -354,16 +354,12 @@ _hxml(io, m, node::Node, ::Val{:img}) =
 _hxml(io, m, node::Node, ::Val{:form}) = _hxml_form(io, m, node)
 function _hxml_form(io, m, node)
     _hxml_open(io, node, "form"; styleid="form")
-    req = _hx_request(attrs(node))
-    if req[1] === nothing
-        _hxml_view_children(io, m, node)
-    else
-        task_local_storage(() -> _hxml_view_children(io, m, node), :hxml_form_submit, req)
-    end
+    request = something(_hx_request(node), Some(_HXML_FORM_REQUEST[]))
+    with(() -> _hxml_view_children(io, m, node), _HXML_FORM_REQUEST => request)
     print(io, "</form>")
 end
-# The enclosing form's submit target, or nothing outside a form.
-_hxml_form_submit() = get(task_local_storage(), :hxml_form_submit, nothing)
+# The enclosing form's request, or nothing outside a form that has one.
+const _HXML_FORM_REQUEST = ScopedValue{Union{Nothing,_HXMLRequest}}(nothing)
 
 # === Section: navigation (Hyperview-native containers, no HTML equivalent) ===
 #
@@ -377,7 +373,7 @@ _hxml_form_submit() = get(task_local_storage(), :hxml_form_submit, nothing)
 function _hxml(io, m, node::Node, ::Val{:navigator})
     print(io, "<navigator")
     _hxml_print_id(io, node)
-    _xml_attribute(io, :type, get(attrs(node), :type, "stack"))
+    _xml_attribute(io, :type, something(_attr(node, :type), "stack"))
     print(io, '>')
     _hxml_recurse(io, m, node)
     print(io, "</navigator>")
@@ -387,7 +383,7 @@ end
 function _hxml(io, m, node::Node, ::Val{Symbol("nav-route")})
     print(io, "<nav-route")
     _hxml_print_id(io, node)
-    href = get(attrs(node), :href, nothing)
+    href = _attr(node, :href)
     _xml_attribute(io, :href, href)
     if isempty(children(node))
         print(io, " />")
@@ -400,50 +396,41 @@ end
 
 # <input> → a form field, dispatched on its `type`.
 _hxml(io, m, node::Node, ::Val{:input}) =
-    _hxml_input(io, node, Val(Symbol(lowercase(string(get(attrs(node), :type, "text"))))))
+    _hxml_input(io, node, Val(Symbol(lowercase(string(something(_attr(node, :type), "text"))))))
 # Self-closing field with name/value/placeholder passthrough.
-function _hxml_field(io, node, hxtag; extra=())
-    a = attrs(node)
-    _hxml_open(io, node, hxtag; styleid=hxtag, selfclose=true,
-        extra=(("name", get(a, :name, nothing)),
-               ("value", get(a, :value, nothing)),
-               ("placeholder", get(a, :placeholder, nothing)),
-               extra...))
-end
+_hxml_field(io, node, hxtag, extra...) = _hxml_open(io, node, hxtag; styleid=hxtag, selfclose=true,
+    extra=(_hxml_given(node, :name, :value, :placeholder)..., extra...))
 _hxml_input(io, node, ::Val)             = _hxml_field(io, node, "text-field")   # text/search/unknown
 # Native keyboard-type / secure-text hints (Hyperview <text-field> attrs) so the
 # right native keyboard / secure entry shows per input type. (Decision 1w08p5y.)
-_hxml_input(io, node, ::Val{:email})     = _hxml_field(io, node, "text-field"; extra=(("keyboard-type", "email-address"),))
-_hxml_input(io, node, ::Val{:number})    = _hxml_field(io, node, "text-field"; extra=(("keyboard-type", "decimal-pad"),))
-_hxml_input(io, node, ::Val{:tel})       = _hxml_field(io, node, "text-field"; extra=(("keyboard-type", "phone-pad"),))
-_hxml_input(io, node, ::Val{:url})       = _hxml_field(io, node, "text-field"; extra=(("keyboard-type", "url"),))
-_hxml_input(io, node, ::Val{:password})  = _hxml_field(io, node, "text-field"; extra=(("secure-text", "true"),))
+_hxml_input(io, node, ::Val{:email})     = _hxml_field(io, node, "text-field", "keyboard-type" => "email-address")
+_hxml_input(io, node, ::Val{:number})    = _hxml_field(io, node, "text-field", "keyboard-type" => "decimal-pad")
+_hxml_input(io, node, ::Val{:tel})       = _hxml_field(io, node, "text-field", "keyboard-type" => "phone-pad")
+_hxml_input(io, node, ::Val{:url})       = _hxml_field(io, node, "text-field", "keyboard-type" => "url")
+_hxml_input(io, node, ::Val{:password})  = _hxml_field(io, node, "text-field", "secure-text" => "true")
 # <input type="date"> → Hyperview's native <date-field> (a real native date
 # picker). `label-format` is REQUIRED by Hyperview; HTML has no display-format
 # attr, so default to ISO "YYYY-MM-DD" (override via a `label-format` attr).
 # min/max (ISO dates) pass through. Native-fidelity investment (decision 1w08p5y).
-function _hxml_input(io, node, ::Val{:date})
-    a = attrs(node)
-    _hxml_field(io, node, "date-field"; extra=(
-        ("label-format", get(a, Symbol("label-format"), "YYYY-MM-DD")),
-        ("min", get(a, :min, nothing)),
-        ("max", get(a, :max, nothing)),
-    ))
-end
-_hxml_input(io, node, ::Val{:checkbox})  = _hxml_field(io, node, "switch")
-_hxml_input(io, node, ::Val{:radio})     = _hxml_field(io, node, "switch")
-_hxml_input(io, node, ::Val{:hidden})    = _hxml_field(io, node, "text-field"; extra=(("hide", "true"),))
+_hxml_input(io, node, ::Val{:date}) = _hxml_field(io, node, "date-field",
+    "label-format" => something(_attr(node, Symbol("label-format")), "YYYY-MM-DD"),
+    _hxml_given(node, :min, :max)...)
+# A <switch> is on or off, and its `value` says which (off by default); HTML's
+# `value`, what a checked box submits, has no counterpart.
+_hxml_input(io, node, ::Union{Val{:checkbox},Val{:radio}}) =
+    _hxml_open(io, node, "switch"; styleid="switch", selfclose=true,
+        extra=(:name => _attr(node, :name), :value => _flag(node, :checked) ? "on" : nothing))
+_hxml_input(io, node, ::Val{:hidden})    = _hxml_field(io, node, "text-field", "hide" => "true")
 function _hxml_input(io, node, ::Val{:submit})
     _hxml_open(io, node, "text"; styleid="submit")
-    _hxml_behavior(io, node; fallback_form=_hxml_form_submit())
-    _xml_escape(io, string(get(attrs(node), :value, "Submit")))
+    _hxml_behavior(io, node; fallback_form=_HXML_FORM_REQUEST[])
+    _xml_escape(io, string(something(_attr(node, :value), "Submit")))
     print(io, "</text>")
 end
 
 # <textarea> → <text-area name>value</text-area> (value = its text children).
 function _hxml(io, m, node::Node, ::Val{:textarea})
-    _hxml_open(io, node, "text-area"; styleid="text-area",
-        extra=(("name", get(attrs(node), :name, nothing)),))
+    _hxml_open(io, node, "text-area"; styleid="text-area", extra=_hxml_given(node, :name))
     _hxml_recurse(io, m, node)
     print(io, "</text-area>")
 end
@@ -451,15 +438,14 @@ end
 # <select> → <select-single>/<select-multiple>; each <option> wraps its label
 # text in a <text> (Hyperview's option content model).
 function _hxml(io, m, node::Node, ::Val{:select})
-    hxtag = haskey(attrs(node), :multiple) ? "select-multiple" : "select-single"
-    _hxml_open(io, node, hxtag; styleid="select",
-        extra=(("name", get(attrs(node), :name, nothing)),))
+    hxtag = _flag(node, :multiple) ? "select-multiple" : "select-single"
+    _hxml_open(io, node, hxtag; styleid="select", extra=_hxml_given(node, :name))
     _hxml_view_children(io, m, node)
     print(io, "</", hxtag, '>')
 end
 function _hxml(io, m, node::Node, ::Val{:option})
     _hxml_open(io, node, "option"; styleid="option",
-        extra=(("value", get(attrs(node), :value, nothing)),))
+        extra=(:value => _attr(node, :value), :selected => _flag(node, :selected) ? "true" : nothing))
     _hxml_view_children(io, m, node)
     print(io, "</option>")
 end
@@ -480,5 +466,5 @@ for t in (:iframe, :embed, :object)
     @eval _hxml_tag_inline(::Val{$(QuoteNode(t))}) = false
     @eval _hxml(io, m, node::Node, ::Val{$(QuoteNode(t))}) =
         _hxml_open(io, node, "web-view"; styleid="web-view", selfclose=true,
-            extra=(("url", get(attrs(node), :src, get(attrs(node), :data, nothing))),))
+            extra=(:url => something(_attr(node, :src), Some(_attr(node, :data))),))
 end

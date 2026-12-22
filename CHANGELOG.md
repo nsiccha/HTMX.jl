@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.4.12
+
+- `md_to_node` keeps a fence's language as `class="language-…"` on its `code`.
+  Pages that highlight such code now highlight these blocks too.
+- `md_to_node` converts admonitions and footnotes to the elements and classes
+  of Markdown.jl's HTML. They were written as the `repr` of Julia objects.
+- Markdown puts the blanks at the ends of `strong` and `em` outside the marks:
+  `h.strong("Label: ")` is `**Label:** `, where `**Label: **` showed its
+  asterisks. An empty element writes nothing.
+- Markdown code spans can hold backticks, and blanks or unpaired parentheses
+  in link and image URLs are percent-encoded. In a `pre`, `strong`, `em` and
+  `code` write only their content.
+- `_"…"` literals accept quotes: `_"put \"hi\" into me"`.
+- Hyperview XML writes one behavior per `hx-trigger` event, translates
+  `delay:`, `revealed` and `intersect`, reads `hx-swap` with modifiers and
+  `hx-push-url="false"`, and keeps `checked` and `selected`. The `value` of a
+  checkbox or radio button is no longer passed on: a `<switch>`'s `value` is
+  its state.
+- A node rebuilt with `Node(tag, attrs, children)` renders nested collections,
+  `nothing` children and `nothing` or `false` attributes as a built node does,
+  in every format. Hyperscript children no longer appear as text in Markdown.
+- Markdown and Hyperview XML respect `Base.showable` for a child, as HTML does.
+
 ## 1.4.11
 
 - **Breaking behavior change** — HTMX no longer advertises Hyperview XML
