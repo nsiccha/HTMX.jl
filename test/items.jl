@@ -679,6 +679,56 @@ child that declines the format is written as text in all three.
 end
 
 """
+Emphasis marks hug their content: Markdown reads `**Label: **x` as text with
+asterisks, so blanks at either end go outside. Nothing inside a `<pre>` body is
+Markdown, so there only the content is written.
+"""
+@testitem "markdown - emphasis marks touch their content" setup=[HTMXTestHelpers] tags=[:unit, :markdown] begin
+    @test to_md(h.p(h.strong("Label: "), "x")) == "**Label:** x\n\n"
+    @test to_md(h.div("Offers close", h.strong(" (no bid from us)"))) == "Offers close **(no bid from us)**"
+    @test to_md(h.p("a", h.em(" b "), "c")) == "a *b* c\n\n"
+    @test to_md(h.p(h.b("Total: ", 3), " items")) == "**Total: 3** items\n\n"
+    @test to_md(h.p("x ", h.strong("a ", h.em("b "), "c "), "d")) == "x **a *b* c** d\n\n"
+    @test to_md(h.p("a", h.strong(" ", ""), "b", h.em(), "c")) == "a bc\n\n"
+    @test to_md(h.p(h.strong(HTMX.HyperscriptString("on click"), " x "), "y")) == "**x** y\n\n"
+    @test to_md(h.div(h.p("a"), h.strong(" b"))) == "a\n\n**b**"
+    node = h.strong("Label: ")
+    to_md(node)
+    @test HTMX.children(node) == ["Label: "]
+
+    @test to_md(h.pre(h.code("x = ", h.strong("y"), h.em(" z"), h.span(h.code("w"))))) ==
+        "```\nx = y zw\n```\n"
+end
+
+"""
+A code span's delimiter is longer than the backtick runs in its content, also
+where a hard break closes and reopens the span.
+"""
+@testitem "markdown - code spans hold backticks" setup=[HTMXTestHelpers] tags=[:unit, :markdown] begin
+    @test to_md(h.code("plain")) == "`plain`"
+    @test to_md(h.code("run(`ls`)")) == "`` run(`ls`) ``"
+    @test to_md(h.code("`x`")) == "`` `x` ``"
+    @test to_md(h.code(h.span("a``b"), "`c")) == "``` a``b`c ```"
+    @test to_md(h.code("a`", h.br(), "b")) == "`` a` ``\\\n`` b ``"
+    @test to_md(h.p("a", h.br(), h.code("b"))) == "a\\\n`b`\n\n"
+end
+
+"""
+A blank or an unpaired parenthesis would end a link or image destination, so
+those are percent-encoded. Any other destination is written as it is.
+"""
+@testitem "markdown - destinations stay in one piece" setup=[HTMXTestHelpers] tags=[:unit, :markdown] begin
+    @test to_md(h.a("x"; href="/s?q=a b")) == "[x](/s?q=a%20b)"
+    @test to_md(h.a("x"; href="/f(1")) == "[x](/f%281)"
+    @test to_md(h.a("x"; href="/a)b(")) == "[x](/a%29b%28)"
+    @test to_md(h.a("x"; href="/a\n b")) == "[x](/a%20b)"
+    @test to_md(h.img(src="/a b.png")) == "![](/a%20b.png)"
+    for url in ("/x", "https://e.org/a_(b)", "/s?q=a%20b&c=ü", "#t(1)")
+        @test to_md(h.a("x"; href=url)) == "[x]($url)"
+    end
+end
+
+"""
 Inline formatting tags (`strong`/`b`, `em`/`i`, `code`, `a`) render to their
 Markdown equivalents.
 """
