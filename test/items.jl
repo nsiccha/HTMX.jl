@@ -1240,9 +1240,14 @@ including inside lists and blockquotes. Inline containers never introduce a pre.
 
     payload = "<x> & 'quoted'\n  indented"
     escaped = "&lt;x&gt; &amp; &#39;quoted&#39;\n  indented"
-    block_html = "<pre><code>$escaped</code></pre>"
-    for source in ("```\n$payload\n```", "    " * replace(payload, "\n" => "\n    "),
-                   "```julia\n$payload\n```", "```unfamiliar-language\n$payload\n```")
+    block(class="") = "<pre><code$class>$escaped</code></pre>"
+    labelled(language) = block(" class=\"language-$language\"")
+    for (source, block_html) in (
+            "```\n$payload\n```" => block(),
+            "    " * replace(payload, "\n" => "\n    ") => block(),
+            "```julia\n$payload\n```" => labelled("julia"),
+            "```unfamiliar-language\n$payload\n```" => labelled("unfamiliar-language"),
+            "```jldoctest name; output = false\n$payload\n```" => labelled("jldoctest"))
         ast = Markdown.parse(source)
         before = deepcopy(ast)
         @test only(ast.content) isa Markdown.Code
@@ -1252,6 +1257,7 @@ including inside lists and blockquotes. Inline containers never introduce a pre.
         roundtrip = only(Markdown.parse(to_md(md_to_node(ast))).content)
         @test roundtrip isa Markdown.Code
         @test roundtrip.code == payload
+        @test html(md_to_node(roundtrip)) == block_html
         @test repr(ast) == repr(before)
     end
 
@@ -1283,7 +1289,7 @@ including inside lists and blockquotes. Inline containers never introduce a pre.
     # Reuse the very same AST leaf in either context; neither conversion mutates it.
     for language in ("", "julia", "unfamiliar-language")
         code = Markdown.Code(language, payload)
-        @test html(md_to_node(code)) == block_html
+        @test html(md_to_node(code)) == (isempty(language) ? block() : labelled(language))
         @test html(md_to_node(Markdown.Paragraph(Any[code]))) == "<p><code>$escaped</code></p>"
         @test code.language == language
         @test code.code == payload
@@ -1301,7 +1307,39 @@ covering ampersands, quotes, apostrophes, and angle brackets.
     @test html(md_to_node("`$payload`")) ==
         "<div><p><code>$escaped</code></p></div>"
     @test html(md_to_node("```html\n$payload\n```")) ==
-        "<div><pre><code>$escaped</code></pre></div>"
+        "<div><pre><code class=\"language-html\">$escaped</code></pre></div>"
+end
+
+"""
+Admonitions and footnotes have the structure of Markdown.jl's own HTML, so its
+styles and links apply, and their content is converted like any other.
+"""
+@testitem "md_to_node - admonitions and footnotes" setup=[HTMXTestHelpers] tags=[:unit, :markdown, :parser, :escaping] begin
+    import Markdown
+
+    source = """
+    !!! warning "Mind <this>"
+        Body *text*
+
+        - item
+
+    See [^1].
+
+    [^1]: The `note`.
+    """
+    ast = Markdown.parse(source)
+    @test html(md_to_node(ast)) == "<div>" *
+        "<div class=\"admonition warning\"><p class=\"admonition-title\">Mind &lt;this&gt;</p>" *
+        "<p>Body <em>text</em></p><ul><li><p>item</p></li></ul></div>" *
+        "<p>See <a href=\"#footnote-1\" class=\"footnote\">[1]</a>.</p>" *
+        "<div class=\"footnote\" id=\"footnote-1\"><p class=\"footnote-title\">1</p>" *
+        "<p>The <code>note</code>.</p></div></div>"
+    # Markdown.jl writes the title without escaping it
+    normal(x) = replace(x, "\n" => "", r"^<div[^>]*>" => "<div>", "&lt;this&gt;" => "<this>")
+    @test normal(html(md_to_node(ast))) == normal(repr("text/html", ast))
+    # the footnote is the target its reference links to in Markdown, too
+    markdown = to_md(md_to_node(ast))
+    @test occursin("[[1]](#footnote-1)", markdown) && occursin("::: {#footnote-1}", markdown)
 end
 
 """

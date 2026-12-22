@@ -10,8 +10,13 @@ each empty cell extends the preceding filled cell's span. Each body row is
 independent, including rows that span the full width of the table.
 
 Code in inline containers becomes `code`; block code becomes `pre > code`,
-including unlabelled fenced and indented blocks. A standalone `Markdown.Code`
-is treated as a block, as in Markdown.jl's HTML renderer.
+including unlabelled fenced and indented blocks. A fenced block's language is
+the class `language-…` of its `code`, which the Markdown renderer reads back. A
+standalone `Markdown.Code` is treated as a block, as in Markdown.jl's HTML
+renderer.
+
+Admonitions and footnotes have the structure and classes that Markdown.jl's
+HTML renderer gives them (`div.admonition`, `div.footnote`, `a.footnote`).
 
 Inline math uses MathJax's `\\(...\\)` delimiters; display math (including
 fenced `math` blocks and standalone `Markdown.LaTeX` nodes) uses double-dollar
@@ -39,15 +44,24 @@ _md_to_node(md::Markdown.MD) = h.div(_md_to_node.(md.content))
 _md_to_node(p::Markdown.Paragraph) = h.p(_md_inline_to_node.(p.content))
 _md_to_node(b::Markdown.Bold) = h.strong(_md_inline_to_node.(b.text))
 _md_to_node(i::Markdown.Italic) = h.em(_md_inline_to_node.(i.text))
-_md_to_node(c::Markdown.Code) = h.pre(_md_inline_to_node(c))
+function _md_to_node(c::Markdown.Code)
+    # the first word: a Documenter fence such as `jldoctest; output = false`
+    # goes on with options
+    lang = match(r"[^\s;]*", c.language).match
+    h.pre(h.code(c.code; class=isempty(lang) ? nothing : "language-$lang"))
+end
 _md_to_node(l::Markdown.Link) = h.a(_md_inline_to_node.(l.text); href=l.url)
 _md_to_node(i::Markdown.Image) = h.img(; src=i.url, alt=i.alt)
 _md_to_node(::Markdown.LineBreak) = h.br()
-for level in 1:6
-    @eval _md_to_node(hdr::Markdown.Header{$level}) =
-        h($(QuoteNode(Symbol("h$level"))), _md_inline_to_node.(hdr.text))
-end
+_md_to_node(hdr::Markdown.Header{level}) where {level} = h("h$level", _md_inline_to_node.(hdr.text))
 _md_to_node(bq::Markdown.BlockQuote) = h.blockquote(_md_to_node.(bq.content))
+_md_to_node(a::Markdown.Admonition) = h.div(; class="admonition $(a.category)")(
+    h.p(a.title; class="admonition-title"), _md_to_node.(a.content))
+# A reference to a footnote, or, with a text, the footnote.
+_md_to_node(f::Markdown.Footnote) = isnothing(f.text) ?
+    h.a("[$(f.id)]"; href="#footnote-$(f.id)", class="footnote") :
+    h.div(; class="footnote", id="footnote-$(f.id)")(
+        h.p(f.id; class="footnote-title"), _md_to_node.(f.text))
 _md_to_node(list::Markdown.List) = begin
     items = [_li_for(item) for item in list.items]
     list.ordered == -1 && return h.ul(items)
