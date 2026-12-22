@@ -300,20 +300,28 @@ _attr(n::Node, key::Symbol) = _given(get(attrs(n), key, nothing))
 _flag(n::Node, key::Symbol) = (v = _attr(n, key); !(v === nothing || v == "false"))
 
 # A node's child in the format `m`, for every serializer: its own `show` when it
-# has one for `m`, else its text, escaped as `m` needs (`_show_text`). So an
-# ordinary value renders inside a node without HTMX advertising the format for
-# the value itself. The builders splice collections and drop `nothing`; a node
-# rebuilt from parts may still hold either, and renders as if it did not. A
-# hyperscript child is browser code: HTML writes it as the `_` attribute (see
-# `_html_hyperscript`), and no format has it as content. Nodes and strings are
-# most children, and need no `showable`, which costs more than writing them.
+# has one for `m`, else its elements or its text, escaped as `m` needs
+# (`_show_text`). So an ordinary value renders inside a node without HTMX
+# advertising the format for the value itself. The builders splice collections
+# and drop `nothing`; a node rebuilt from parts may still hold either, and
+# renders as if it did not. A hyperscript child is browser code: HTML writes it as
+# the `_` attribute (see `_html_hyperscript`), and no format has it as content.
+# Nodes and strings are most children, and need no `showable`, which costs more
+# than writing them.
 _show_child(io, m, c::Node) = show(io, m, c)
 _show_child(io, m, c::String) = _show_text(io, m, c)
 _show_child(io, m, ::Union{Nothing,HyperscriptString}) = nothing
-_show_child(io, m, c) = showable(m, c) ? show(io, m, c) : _show_plain(io, m, c)
-_show_plain(io, m, xs::_Spliced) = foreach(x -> _show_child(io, m, x), xs)
-_show_plain(io, m, c::AbstractString) = _show_text(io, m, c)
-_show_plain(io, m, c) = _show_text(io, m, string(c))
+_show_child(io, m, c) =
+    showable(m, c) ? show(io, m, c) :
+    _by_element(m, c) ? _show_elements(io, m, c) :
+    _show_text(io, m, c isa AbstractString ? c : string(c))
+_show_elements(io, m, xs) = foreach(x -> _show_child(io, m, x), xs)
+
+# Whether a collection is written element by element in the format `m`. The
+# builders keep a matrix as one child: HTML writes it as its text (`[1 2; 3 4]`),
+# the other formats write its elements.
+_by_element(m, c) = _holds_children(c) || c isa AbstractArray
+_by_element(::MIME"text/html", c) = _holds_children(c)
 
 # Normalizing 3-arg form: accepts any tag / dict / iterable of children and
 # coerces to the canonical field types (hyphenating attribute keys). Used when

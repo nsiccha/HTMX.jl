@@ -650,7 +650,7 @@ _md_recurse(io, m, node) = for c in children(node)
     _md_child(io, m, c)
 end
 _show_text(io, ::MIME"text/markdown", x::AbstractString) = print(io, x)
-_show_plain(io::_MDStream, m, xs::_Spliced) = foreach(x -> _md_child(io, m, x), xs)
+_show_elements(io::_MDStream, m, xs) = foreach(x -> _md_child(io, m, x), xs)
 
 # Outside a Markdown stream (a `<pre>` body) children are written verbatim.
 _md_child(io, m, c) = _show_child(io, m, c)

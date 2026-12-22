@@ -659,6 +659,21 @@ renders it as the built node, and only HTML carries hyperscript.
 end
 
 """
+The builders splice vectors and keep a matrix as one child. HTML writes that
+child as its text, Markdown and Hyperview XML write its elements.
+"""
+@testitem "a matrix child is text in HTML and its elements elsewhere" setup=[HTMXTestHelpers] tags=[:unit, :nodes, :markdown, :hxml] begin
+    matrix = [1 2; 3 4]
+    @test html(h.div(matrix)) == "<div>[1 2; 3 4]</div>"
+    @test to_md(h.div(matrix)) == "1324"
+    @test hxml(h.div(matrix)) == hxml(h.div(1, 3, 2, 4))
+    mixed = Any[h.b("x") "y"]
+    @test to_md(h.div(mixed)) == "**x**y"
+    @test hxml(h.div(mixed)) == hxml(h.div(h.b("x"), "y"))
+    @test to_md(h.div(zeros(Int, 0, 2))) == ""
+end
+
+"""
 A type may offer a format for some of its values only (`Base.showable`). A
 child that declines the format is written as text in all three.
 """
