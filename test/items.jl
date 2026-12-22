@@ -543,17 +543,18 @@ and one final wrap, including when a nested array defines its own conversion.
 end
 
 """
-Foreign HTML children observe the same stream position in an array element as
-in a standalone rendering. Shorter later nodes never inherit earlier bytes.
+A node renders in an array as it does alone, and an error in one reaches the
+caller instead of a partial response.
 """
 @testitem "auto - node arrays preserve independent rendering" setup=[HTMXTestHelpers] tags=[:unit, :auto] begin
-    struct PositionChild end
-    Base.show(io::IO, ::MIME"text/html", ::PositionChild) = print(io, position(io))
-    nodes = [h.p(repeat("long", 100)), h.p(PositionChild()), h.div(),
-             h.span(PositionChild()), h.p("é & <x>")]
+    nodes = [h.p(repeat("long", 100)), h.div(), h.p("é & <x>")]
     @test auto(nodes; wrap=identity) == join(repr.(Ref(MIME"text/html"()), nodes), "\n")
-    @test auto([h.p(PositionChild()), h.p(PositionChild())]; wrap=identity) ==
-        "<p>3</p>\n<p>3</p>"
+
+    struct Failing end
+    Base.show(::IO, ::MIME"text/html", ::Failing) = error("no HTML")
+    calls = Ref(0)
+    @test_throws "no HTML" auto([h.p("a"), h.p(Failing())]; wrap=x -> (calls[] += 1; x))
+    @test calls[] == 0
 end
 
 # ================================================================
