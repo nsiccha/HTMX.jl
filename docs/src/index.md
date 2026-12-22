@@ -7,9 +7,9 @@ A small, focused Julia package for building HTML — designed for [HTMX](https:/
 - escape-by-default text children and attribute values, with explicit `Raw(...)` for complete trusted markup or program bytes
 - HTMX [out-of-band swap](https://htmx.org/attributes/hx-swap-oob/) helpers via [`auto`](#Converting-arbitrary-Julia-values-to-HTML), including the table-element `<template>` workaround
 - `_"…"` literals for embedding Hyperscript snippets into the `_` attribute
-- two-way HTML ↔ Markdown conversion (`show(io, MIME"text/markdown"(), node)` and [`md_to_node`](#Building-HTML-from-Markdown))
+- Markdown written from HTML nodes (`show(io, MIME"text/markdown"(), node)`) and HTML nodes built from Markdown ([`md_to_node`](#Building-HTML-from-Markdown))
 
-The package surface is intentionally tiny — six exports and two MIME renderers. If you want app scaffolding (routes, OOB helpers, app-level state), see [HTMXObjects.jl](https://github.com/nsiccha/HTMXObjects.jl), which builds on top.
+The package surface is intentionally tiny — six exports and three MIME renderers (HTML, Markdown and [Hyperview XML](#Hyperview-XML)). If you want app scaffolding (routes, OOB helpers, app-level state), see [HTMXObjects.jl](https://github.com/nsiccha/HTMXObjects.jl), which builds on top.
 
 ## Cheat sheet
 
@@ -150,12 +150,30 @@ Void HTML elements (`<input>`, `<br>`, `<img>`, `<meta>`, `<link>`, …) are ren
 - **Callable** — `n(more_children...; more_attrs...)` returns a *new* node with the children appended and the attributes merged.
 - **Inspectable** — `HTMX.tag(n)`, `HTMX.attrs(n)`, and `HTMX.children(n)` expose its plain data fields.
 
+### Hyperview XML
+
 For several Hyperview fragments, render an array with element type `Node`.
 Wrap mixed siblings in `h.div(xs)` or use `h.span(text)` for inline text.
 HTMX escapes ordinary children, including numbers and `Raw` HTML. A child's
 own `show(io, MIME"application/vnd.hyperview+xml"(), child)` method can supply
 XML directly. Julia passes a top-level string through `repr` unchanged, so
 put text in a node when it needs escaping.
+
+An element's `hx-*` request becomes a `<behavior>` for each event that
+`hx-trigger` lists:
+
+| htmx | Hyperview |
+|------|-----------|
+| no `hx-trigger`, or `click` | `trigger="press"` |
+| `every 2s` | `trigger="interval" delay="2000"` |
+| `revealed`, `intersect` | `trigger="visible"` |
+| any other event, such as `load` | the same name |
+| the `delay:500ms` modifier | `delay="500"` |
+| other modifiers, and filters such as `[ctrlKey]` | left out |
+| `hx-swap="outerHTML"`, with or without modifiers | `action="replace"` |
+
+A checked `input` is a `<switch value="on">`, and `<option selected>` starts
+selected.
 
 ## Embedding Hyperscript with `_"…"`
 
@@ -173,6 +191,8 @@ h.button("Toggle menu",
 <button _="on click toggle .open on #menu
 on mouseenter add .hover end">Toggle menu</button>
 ```
+
+Interpolation and escapes are those of an ordinary string: `_"add .on to #$id"` inserts `id`, and `\$` is a dollar sign. Write quotes as `\"`, or use triple quotes: `_"""put "hi" into me"""`.
 
 `HyperscriptString` is a real `AbstractString`, so it works with `*`, `string(...)`, interpolation, and any function expecting a string. Concatenation via `*` of two `HyperscriptString`s preserves the type.
 
@@ -373,7 +393,8 @@ Conversion table:
 | `figure` + `figcaption`           | `::: {#id}` fenced div, caption last |
 | `a`                               | `[text](href)`; without a target (no `href`, as on an htmx-only `h.a("x"; hx_get=…)`, or `href=""`/`"#"`) just its content, like a `span` |
 | `br`                              | hard line break, a `\` ending the line (a bare newline would be a soft break, joined with a space); nothing where it ends a paragraph or block, a space in a heading, `<br>` in a table cell |
-| `strong`/`b`, `em`/`i`, `code`    | `**…**`, `*…*`, `` `…` `` |
+| `strong`/`b`, `em`/`i`            | `**…**`, `*…*`; blanks at either end go outside (`h.strong("Label: ")` is `**Label:** `), and an empty one is left out |
+| `code`                            | `` `…` ``, with a longer delimiter when the text holds backticks |
 | `article`, `section`              | wrapped in `---` dividers; inside `HTMX.with_markdown_seams(f, false)` written as a `div` is |
 | `header`                          | `### ` when inline-only; its own blocks (heading, nav, …) unprefixed |
 | any element with a linked `id`    | `::: {#id}` (block), `## T {#id}` (heading, section), `[]{#id}` anchor (other) |
@@ -390,7 +411,7 @@ Text of only spaces or tabs between elements is written mid-line, where it separ
 
 ### Building HTML from Markdown
 
-`md_to_node(s)` is the inverse: a Markdown string (or a parsed `Markdown.MD` AST) becomes an `h.*` tree, perfect for embedding user-authored Markdown inside an HTMX page.
+`md_to_node(s)` turns a Markdown string (or a parsed `Markdown.MD` AST) into an `h.*` tree, for embedding user-authored Markdown inside an HTMX page.
 
 ```julia
 julia> md_to_node("**bold** and `code`")
@@ -411,7 +432,8 @@ md_to_node(Markdown.parse("""
 Supported constructs:
 
 - Paragraphs, headings (`#` … `######`), bold, italic, inline `code`
-- Fenced code blocks — `<pre><code>`; with a language → wrapped in `<pre>`
+- Fenced and indented code blocks — `<pre><code>`, with the fence's language as `class="language-…"`
+- Admonitions (`!!! note "Title"`) and footnotes, with the elements and classes of Markdown.jl's HTML
 - Links, images
 - Lists (ordered and unordered), blockquotes
 - Tables preserve column alignment with `align`. Leading blanks stay separate, even in a fully blank row. For example, `| | | 2 |` has three cells. Blanks after a filled cell extend its `colspan`, so `| Detail |||` has one cell spanning three columns.
