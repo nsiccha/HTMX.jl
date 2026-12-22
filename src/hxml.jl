@@ -217,24 +217,34 @@ const _HX_TRIGGER = Dict(
 # none. A filter in brackets is JavaScript, which the client does not run, so an
 # event is taken without it. Of the modifiers only `delay` has a Hyperview
 # counterpart.
+const _HXMLTrigger = Tuple{String,Union{Nothing,String}}
+const _HXML_PRESS = _HXMLTrigger[("press", nothing)]
 function _hxml_triggers(node)
-    listed = string(something(_attr(node, Symbol("hx-trigger")), ""))
-    triggers = map(eachmatch(r"([^\s,\[]+)(\[(?:[^][]|(?2))*\])?([^,]*)", listed)) do event
+    listed = _attr(node, Symbol("hx-trigger"))
+    listed === nothing && return _HXML_PRESS
+    triggers = _HXMLTrigger[]
+    for event in eachmatch(r"([^\s,\[]+)(\[(?:[^][]|(?2))*\])?([^,]*)", string(listed))
         name, _, rest = event
         delay = name == "every" ? r"^\s*([\d.]+)(ms|s)?" : r"\bdelay:([\d.]+)(ms|s)?"
-        get(_HX_TRIGGER, name, name), _hxml_delay(delay, rest)
+        push!(triggers, (get(_HX_TRIGGER, name, name), _hxml_delay(delay, rest)))
     end
-    isempty(triggers) ? [("press", nothing)] : triggers
+    isempty(triggers) ? _HXML_PRESS : triggers
 end
 function _hxml_delay(pattern, text)
     m = match(pattern, text)
     m === nothing ? nothing : string(round(Int, parse(Float64, m[1]) * (m[2] == "ms" ? 1 : 1000)))
 end
 
+# What a behavior asks for. Concrete fields keep its writer free of dynamic calls.
+struct _HXMLRequest
+    href::String
+    verb::String
+    action::String
+    target::Union{Nothing,String}
+end
 # The request of a node's hx-* attributes, else of a fallback href (a plain <a>),
-# as the behavior's (href, verb, action, target), or nothing without either. The
-# target loses its `#`. `hx-swap` may go on with modifiers
-# (`outerHTML swap:300ms`); its first word is the swap style.
+# or nothing without either. The target loses its `#`. `hx-swap` may go on with
+# modifiers (`outerHTML swap:300ms`); its first word is the swap style.
 function _hx_request(node; default_action="replace-inner", fallback_href=nothing)
     href, verb = fallback_href, "GET"
     for (key, method) in _HX_VERB_ATTRS
@@ -245,7 +255,7 @@ function _hx_request(node; default_action="replace-inner", fallback_href=nothing
     swap, target = _attr(node, Symbol("hx-swap")), _attr(node, Symbol("hx-target"))
     action = swap !== nothing ? get(_HX_SWAP_ACTION, match(r"\S*", string(swap)).match, "replace-inner") :
              _flag(node, Symbol("hx-push-url")) ? "push" : default_action
-    (; href, verb, action, target=target === nothing ? nothing : _strip_hash(string(target)))
+    _HXMLRequest(string(href), verb, action, target === nothing ? nothing : _strip_hash(string(target)))
 end
 
 # Emit a <behavior/> child for each of the node's triggers, with the request of
@@ -273,7 +283,7 @@ function _hxml_behavior(io, node; default_action="replace-inner", fallback_href=
     request === nothing && (request = fallback_form)
     request === nothing && return
     for (trigger, delay) in _hxml_triggers(node)
-        _hxml_behavior_tag(io; trigger, request..., delay)
+        _hxml_behavior_tag(io; trigger, request.href, request.verb, request.action, request.target, delay)
     end
 end
 
@@ -349,7 +359,7 @@ function _hxml_form(io, m, node)
     print(io, "</form>")
 end
 # The enclosing form's request, or nothing outside a form that has one.
-const _HXML_FORM_REQUEST = ScopedValue{Any}(nothing)
+const _HXML_FORM_REQUEST = ScopedValue{Union{Nothing,_HXMLRequest}}(nothing)
 
 # === Section: navigation (Hyperview-native containers, no HTML equivalent) ===
 #
