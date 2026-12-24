@@ -5,6 +5,37 @@ _escape(io::IO, x::AbstractString, pairs) = replace(io, x, pairs...)
 _html_escape(io::IO, x::AbstractString) = _escape(io, x, _ESCAPE_PAIRS)
 _show_text(io, ::MIME"text/html", x::AbstractString) = _html_escape(io, x)
 
+const _CHARACTER_REFERENCE = r"&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z]+);"
+const _NAMED_REFERENCES = Dict("amp" => "&", "lt" => "<", "gt" => ">", "quot" => "\"",
+    "apos" => "'", "nbsp" => "\u00a0", "ndash" => "\u2013", "mdash" => "\u2014", "minus" => "\u2212")
+
+"""
+    HTMX.unescape(s) -> String
+
+Replace the character references in `s` with the characters they stand for: the
+text that a rendered text child or attribute value was written from. It reads
+numeric references (`&#39;`, `&#x27;`) and the names `amp`, `lt`, `gt`, `quot`,
+`apos`, `nbsp`, `ndash`, `mdash` and `minus`. Any other name, a number that is
+no character and a reference without its `;` stay as they are.
+
+Each reference is read once, so `&amp;lt;` becomes `&lt;`. Tags are not removed.
+The result is plain text: pass it to [`h`](@ref) as it is, never in [`Raw`](@ref).
+
+```julia-repl
+julia> HTMX.unescape("/plot?a=1&amp;b=&quot;x&quot;")
+"/plot?a=1&b=\\"x\\""
+```
+"""
+unescape(s::AbstractString) = replace(s, _CHARACTER_REFERENCE => _referenced_text)
+
+function _referenced_text(ref::AbstractString)
+    name = SubString(ref, 2, lastindex(ref) - 1)  # ASCII, between `&` and `;`
+    startswith(name, '#') || return get(_NAMED_REFERENCES, name, ref)
+    hex = startswith(name, r"#[xX]")
+    code = tryparse(UInt32, SubString(name, hex ? 3 : 2); base=hex ? 16 : 10)
+    code === nothing || !isvalid(Char, code) ? ref : string(Char(code))
+end
+
 function Base.show(io::IO, m::MIME"text/html", n::Node)
     a, kids = attrs(n), children(n)
     has_script = any(c -> c isa HyperscriptString, kids)

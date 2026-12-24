@@ -136,6 +136,15 @@ h.script(Raw("if (a < b && ready) start()"))
 escaper. Never interpolate untrusted values into its payload. It only opts out
 for node children; attribute values are always escaped.
 
+`HTMX.unescape(s)` (public, not exported) goes the other way. It decodes the
+character references in text or an attribute value taken from rendered HTML,
+each of them once:
+
+```julia
+HTMX.unescape("/plot?a=1&amp;b=2")
+# "/plot?a=1&b=2"
+```
+
 ### Void elements
 
 Void HTML elements (`<input>`, `<br>`, `<img>`, `<meta>`, `<link>`, …) are rendered without a closing tag automatically.

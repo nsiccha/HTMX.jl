@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.14
+
+- Add `HTMX.unescape(s)` (public, not exported), which decodes the character
+  references in HTML text or an attribute value: numeric ones and the names
+  `amp`, `lt`, `gt`, `quot`, `apos`, `nbsp`, `ndash`, `mdash` and `minus`.
+
 ## 1.4.13
 
 - Markdown tables mark the alignment of their columns: `--:` right, `:-:`

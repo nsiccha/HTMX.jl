@@ -460,6 +460,26 @@ special characters, while keeping their different apostrophe spellings.
         "<image style=\"img\" source=\"Grüße 世界 😀 &amp;amp; &lt; &gt; &quot; &apos;\" />"
 end
 
+@testitem "unescape decodes character references" setup=[HTMXTestHelpers] tags=[:unit, :escaping] begin
+    # It reads back what the HTML and the Hyperview XML writer escape.
+    text = "Grüße <b class=\"x\">A&B's</b> &amp; 😀"
+    @test HTMX.unescape(match(r"<p>(.*)</p>"s, html(h.p(text)))[1]) == text
+    @test HTMX.unescape(match(r"title=\"([^\"]*)\"", html(h.p(; title=text)))[1]) == text
+    @test HTMX.unescape(match(r">(.*)</text>"s, hxml(h.p(text)))[1]) == text
+
+    @test HTMX.unescape("&lt;&gt;&amp;&quot;&apos;") == "<>&\"'"
+    @test HTMX.unescape("1&nbsp;&ndash;&mdash;&minus;") == "1\u00a0\u2013\u2014\u2212"
+    @test HTMX.unescape("&#39;&#039;&#x27;&#X27;&#10;&#x1F600;") == "'"^4 * "\n😀"
+    # Each reference is read once.
+    @test HTMX.unescape("&amp;lt;&amp;#39;") == "&lt;&#39;"
+    # What is no known reference stays, also a number that is no character.
+    for s in ("", "a & b", "/x?a=1&b=2", "&amp", "&;", "&#;", "&#x;", "&unknown;",
+              "&AMP;", "&#xD800;", "&#x110000;", "&#99999999999999999999;")
+        @test HTMX.unescape(s) == s
+    end
+    @test HTMX.unescape(SubString("x&amp;y", 2)) === "&y"
+end
+
 """
 The `@__str` string macro constructs a `HyperscriptString` literal.
 """
