@@ -12,6 +12,8 @@ using HTMXObjects: RecordingRoutes
 
 pkg_dir(kind::Symbol) = joinpath(dirname(dirname(@__DIR__)), String(kind))
 list_jl(kind::Symbol) = filter(f -> endswith(f, ".jl"), readdir(pkg_dir(kind)))
+# The folders whose files the source viewer lists and serves.
+const SOURCE_KINDS = (:src, :test)
 
 @dynamicstruct struct HTMXAppData
     gallery_dir = joinpath(dirname(dirname(@__DIR__)), "examples", "htmx-gallery")
@@ -102,15 +104,17 @@ htmx_card(item::GalleryItem) = gallery_card(item)(
         (h.div(
             h.h2("$kind/"),
             h.ul([h.li(h.a(href=__self__/"src_file/$kind/$f")(f)) for f in list_jl(kind)]...),
-        ) for kind in (:src, :test))...,
+        ) for kind in SOURCE_KINDS)...,
     )
 
     @get src_file(kind::Symbol, name) = begin
-        fpath = joinpath(pkg_dir(kind), name)
-        isfile(fpath) || error("File not found: $fpath")
+        # Both parts come from the URL and can hold a path of their own, such as
+        # "/etc" or "../x". Only a file from the listing is served.
+        kind in SOURCE_KINDS && name in list_jl(kind) ||
+            throw(CallerFault(404, "No source file $kind/$name"))
         h.div(
             h.h1(h.a(href=__self__/"src")("< "), "$kind/$name"),
-            h.pre(h.code(read(fpath, String))),
+            h.pre(h.code(read(joinpath(pkg_dir(kind), name), String))),
         )
     end
 
