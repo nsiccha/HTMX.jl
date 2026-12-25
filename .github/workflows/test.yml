@@ -27,8 +27,16 @@ jobs:
         with:
           version: ${{ matrix.julia-version }}
       - uses: julia-actions/cache@v3
-      - name: Install maintained dependency sources
-        # Julia 1.10 ignores [sources]; use the same published repair on every job.
-        run: julia --project=. -e 'using Pkg, TOML; sources = TOML.parsefile("Project.toml")["sources"]; Pkg.add([PackageSpec(; name, url=source["url"], rev=source["rev"]) for (name, source) in sources])'
+      - name: Install pinned dependencies
+        shell: julia --startup-file=no --project=. {0}
+        run: |
+          # DocsFits' shared installer. It installs the commits that Project.toml and
+          # its dependencies pin, on Julia 1.10 too, and stops if two pins disagree.
+          # Through git, because raw.githubusercontent.com refuses some runners (503).
+          dir = joinpath(ENV["RUNNER_TEMP"], "DocsFits.jl")
+          run(`git clone --no-checkout https://github.com/nsiccha/DocsFits.jl $dir`)
+          run(`git -C $dir checkout --detach 764cc2b6f0de4674fa518ec750e400be3248d474`)
+          include(joinpath(dir, ".github", "install.jl"))
+          install()
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
