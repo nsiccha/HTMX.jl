@@ -8,6 +8,29 @@ function fragment(path)
     String(response.body)
 end
 
+@testset "Home page features open gallery examples in place" begin
+    html = fragment("/")
+    plain = fragment("/?plain=1")
+    for body in (html, plain)
+        @test occursin("auto(x; wrap=identity)", body)
+        @test !occursin("auto()", body)
+    end
+    x = h.p("Hello")
+    @test auto(x; wrap=identity) == "<p>Hello</p>"
+    @test count("id=\"feature-example\"", html) == 1
+    @test count("hx-target=\"#feature-example\"", html) == 4
+    for (id, marker) in (("node_composition", "banana"), ("hx_attributes", "hx_get"),
+                         ("hyperscript", "on click toggle .open"), ("oob_swap", "live-counter"))
+        path = "/entries/$id"
+        @test occursin("href=\"$path\"", html)
+        @test occursin("hx-get=\"$path\"", html)
+        @test occursin("]($path)", plain)
+        # A missing entry also returns 200, so check the example itself.
+        @test occursin(marker, fragment(path))
+        @test occursin(marker, fragment(path * "?plain=1"))
+    end
+end
+
 function check_gallery()
     # The list comprehension in node_composition.jl used to add a new
     # anonymous function to HTMXWeb on each gallery and detail request.
