@@ -49,6 +49,13 @@ htmx_card(item::GalleryItem) = gallery_card(item)(
     GALLERY_BODIES[item.id],
 )
 
+feature_card(url, title, example, description...) = h.article(
+    h.h4(h.a(title; href=url, hx_get=url, hx_target="#feature-example",
+             hx_sync="#feature-example:replace", aria_controls="feature-example")),
+    h.p(h.code(example; class="language-julia")),
+    h.p(description...),
+)
+
 @htmx struct AppContext
     __appdata__ = APPDATA
     # NOTE: don't `(; gallery) = __appdata__` here — clashes with the
@@ -72,13 +79,20 @@ htmx_card(item::GalleryItem) = gallery_card(item)(
         h.h2("Package overview"),
         h.p("Self-contained HTML node builder with HTMX attribute conventions."),
         h.h3("Features"),
-        h.ul(
-            h.li("h.tag() builder syntax with attribute merging"),
-            h.li("Underscore-to-hyphen conversion for hx-* attributes"),
-            h.li("Boolean and nothing attribute handling"),
-            h.li("HyperscriptString support for _ attribute"),
-            h.li("auto() response helper with OOB swap support"),
+        SemanticGroup(
+            feature_card(__self__/"entries/node_composition", "Build elements", "x = h.p(\"Hello\")",
+                "Call ", h.code("x"), " again to append children and merge attributes."),
+            feature_card(__self__/"entries/hx_attributes", "Set attributes", "h.button(hx_get=\"/gallery\")",
+                h.code("hx_get"), " becomes ", h.code("hx-get"), ". HTMX.jl keeps ", h.code("true"),
+                " and omits ", h.code("false"), " and ", h.code("nothing"), "."),
+            feature_card(__self__/"entries/hyperscript", "Add behavior", "_\"on click toggle .open\"",
+                "Pass a ", h.code("HyperscriptString"), " as a child to set the element’s ",
+                h.code("_"), " attribute."),
+            feature_card(__self__/"entries/oob_swap", "Render responses", "auto(x; wrap=identity)",
+                h.code("wrap"), " is required. ", h.code("identity"), " returns the HTML unchanged. ",
+                "Set ", h.code("x"), " to ", h.code("content => id"), " for an out-of-band swap."),
         ),
+        h.div(; id="feature-example", aria_live="polite", aria_atomic="true"),
     )
 
     # Per-id route: each gallery card links here for a single-item view.
