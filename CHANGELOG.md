@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.15
+
+- A pair `content => id` among a node's children renders as the content with that
+  `id`, in HTML, Markdown and Hyperview XML. It was written as the `repr` of Julia
+  objects. It gets no `hx-swap-oob`: only `auto`, given the pair or an array that
+  holds it, swaps out of band. A pair of plain values (`h.td("a" => 1)`) is still
+  its text.
+
 ## 1.4.14
 
 - Add `HTMX.unescape(s)` (public, not exported), which decodes the character

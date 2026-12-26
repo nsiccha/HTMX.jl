@@ -78,7 +78,7 @@ _holds_children(c) = c isa Tuple || c isa Base.Generator || c isa AbstractVector
 # Whether each element of a vector with element type `T` is exactly one
 # child, so the vector appends as it is (`Vector{Node}`, `Vector{String}`).
 # Both tests fold to a constant for a known `T`.
-_one_child_each(::Type{T}) where {T} = isconcretetype(T) && !(T <: Union{Nothing,_Spliced})
+_one_child_each(::Type{T}) where {T} = isconcretetype(T) && !(T <: Union{Nothing,Pair,_Spliced})
 
 function _push_flat!(out, a::AbstractVector)
     _one_child_each(eltype(a)) && return append!(out, a)
@@ -111,7 +111,7 @@ function _push_flat!(out, a::AbstractVector)
                 end
                 return out
             end
-            leaf = T
+            c isa Pair ? (c = _pair_child(c)) : (leaf = T)
         end
         out[n += 1] = c
     end
@@ -131,6 +131,7 @@ function _push_flat!(out, g::Base.Generator)
     out
 end
 _push_flat!(out, a) = push!(out, a)
+_push_flat!(out, p::Pair) = push!(out, _pair_child(p))
 _push_flat!(out, ::Nothing) = out
 # Flatten positional children in linear time: a vector, tuple or generator
 # argument splices its elements in order, at any depth, and anything else
@@ -243,7 +244,9 @@ any depth, so a long child list can be passed as one vector instead of
 splatted, a pair `(h.dt(term), h.dd(text))` gives two children, and
 `h.ul(h.li(x) for x in xs)` one `li` per `x`. A `nothing` child (or element)
 is dropped, as a `nothing` attribute is, so an optional child is written
-`cond ? h.p("x") : nothing`.
+`cond ? h.p("x") : nothing`. A pair `content => id` whose content is markup is
+that content with the id: the element [`auto`](@ref) swaps out of band, in its
+place in a page.
 
 Use call syntax to append children or merge attributes:
 
@@ -299,6 +302,24 @@ _attr(n::Node, key::Symbol) = _given(get(attrs(n), key, nothing))
 # "false" stands for leaving it out.
 _flag(n::Node, key::Symbol) = (v = _attr(n, key); !(v === nothing || v == "false"))
 
+# A pair `content => id` is what `auto` swaps out of band. As a child it is in its
+# place already, so it is the same element without `hx-swap-oob`: htmx would take
+# a marked one out of a page it loads, and drop it where the old page has no such
+# id. The builders put the element in, so whatever reads a node's children (a
+# Markdown table's rows) meets a node. A pair of plain values
+# (`h.td("a" => 1)`) is data and stays its text: as an element it would show only
+# its first half.
+_pair_child(p::Pair) = _is_markup(first(p)) && !showable(MIME"text/html"(), p) ?
+    _with_id(first(p), last(p)) : p
+_with_id(content::Node, id) = content(; id)
+_with_id(content, id) = h.div(content; id)
+_is_markup(::Node) = true
+_is_markup(::Union{Nothing,AbstractString}) = false
+_is_markup(p::Pair) = _is_markup(first(p))
+# A generator can be read only once, so it is not looked into.
+_is_markup(::Base.Generator) = true
+_is_markup(c) = showable(MIME"text/html"(), c) || _holds_children(c) && any(_is_markup, c)
+
 # A node's child in the format `m`, for every serializer: its own `show` when it
 # has one for `m`, else its elements or its text, escaped as `m` needs
 # (`_show_text`). So an ordinary value renders inside a node without HTMX
@@ -311,6 +332,8 @@ _flag(n::Node, key::Symbol) = (v = _attr(n, key); !(v === nothing || v == "false
 _show_child(io, m, c::Node) = show(io, m, c)
 _show_child(io, m, c::String) = _show_text(io, m, c)
 _show_child(io, m, ::Union{Nothing,HyperscriptString}) = nothing
+_show_child(io, m, p::Pair) = (c = _pair_child(p);
+    c isa Pair ? invoke(_show_child, Tuple{Any,Any,Any}, io, m, c) : _show_elements(io, m, (c,)))
 _show_child(io, m, c) =
     showable(m, c) ? show(io, m, c) :
     _by_element(m, c) ? _show_elements(io, m, c) :
