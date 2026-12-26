@@ -87,14 +87,8 @@ end
 # into a single <text> run; standalone (block) children emit directly. This is
 # what keeps bare text out of <view> (which Hyperview does not render).
 function _hxml_view_children(io, m, node)
-    run = _hxml_view_items(io, m, children(node), false)
+    run = _fold_children(_hxml_view_child, io, m, children(node), false)
     run && print(io, "</text>")
-end
-function _hxml_view_items(io, m, xs, run)
-    for c in xs
-        run = _hxml_view_child(io, m, c, run)
-    end
-    run
 end
 
 # Write one view child. `run` says whether a <text> run is open before it; the
@@ -109,9 +103,6 @@ _hxml_view_child(io, m, c::Union{AbstractString,Node}, run) =
 # else is text and joins the run. Empty output writes nothing and leaves the run
 # as it was.
 function _hxml_view_child(io, m, c, run)
-    # A retained collection can mix text and standalone elements. Place each
-    # child as usual unless the collection has its own HXML representation.
-    _by_element(m, c) && !showable(m, c) && return _hxml_view_items(io, m, c, run)
     s = sprint(_show_child, m, c; context=io)
     isempty(s) && return run
     run = _hxml_run(io, run, !_hxml_markup(strip(s)))

@@ -53,7 +53,7 @@ list item. The content column follows the actual marker, including 9. -> 10.
 Foreign shows run live and can split writes anywhere, including UTF-8 bytes.
 """
 @testitem "markdown - list continuations remain inside their item" setup=[HTMXTestHelpers] tags=[:unit, :markdown] begin
-    using Markdown
+    import Markdown
     for block in (h.p, h.div)
         text = to_md(h.ul(h.li(block("a"), block("b"))))
         list = only(Markdown.parse(text).content)
@@ -98,13 +98,13 @@ Foreign shows run live and can split writes anywhere, including UTF-8 bytes.
     end
     for bytes in (false, true)
         calls = Ref(0)
-        text = to_md(h.ul(h.li(Chunks("α\n\nβ\n", bytes, calls)), h.li("tail")))
+        local text = to_md(h.ul(h.li(Chunks("α\n\nβ\n", bytes, calls)), h.li("tail")))
         @test text == "- α\n\n  β\n- tail\n"
         @test calls[] == 1
         @test length(only(Markdown.parse(text).content).items) == 2
     end
     for block in (h.blockquote("quote"), h.pre(h.code("x\ny")), h.h2("H"))
-        list = only(Markdown.parse(to_md(h.ul(h.li("intro", block), h.li("tail")))).content)
+        local list = only(Markdown.parse(to_md(h.ul(h.li("intro", block), h.li("tail")))).content)
         @test length(list.items) == 2
         @test length(first(list.items)) == 2
     end

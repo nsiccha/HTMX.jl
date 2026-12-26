@@ -13,13 +13,19 @@ struct _MDTargets
     met::Union{Nothing,Set{String}}  # ids met but not written, while links may be missing
 end
 _MDTargets() = _MDTargets(Set{String}(), nothing)
+# A hard break splits an inline code span. Keep those boundaries separate
+# from literal backslashes and newlines until we know the delimiter.
+struct _MDCode
+    buf::IOBuffer
+    parts::Vector{Tuple{String,Int}}
+end
 # A `<details>`' label waiting for its body's first content (see `_md_write_labels!`),
 # with the place it is written in: the depths and language where the `<details>` started.
 struct _MDLabel
     summary::Node
     inline::Int
     line::Int
-    code::String
+    code::Union{Nothing,_MDCode}
     item::Int
     lang::String
 end
@@ -31,7 +37,7 @@ mutable struct _MDStream{T<:IO} <: IO
     blocks::Int    # block elements started, or containers that split content
     inline::Int    # depth of content that must stay one paragraph
     line::Int      # depth of content that must stay one line (a heading)
-    code::String   # backticks of the enclosing code span; "" = outside one
+    code::Union{Nothing,_MDCode}
     breaks::Int    # `<br>`s waiting for the content they precede
     item::Int      # depth of list items being written
     items::Int     # list items written so far
@@ -44,7 +50,7 @@ mutable struct _MDStream{T<:IO} <: IO
     placed::Bool   # the line being written is known: the output starts one, or the stream has written
     labels::Union{Nothing,Vector{_MDLabel}}  # `<details>` labels waiting for content, outermost first
 end
-_MDStream(io::IO; inline=0, line=0, code="", item=0, lang="", targets=_MDTargets(), probe=false, placed=false) =
+_MDStream(io::IO; inline=0, line=0, code=nothing, item=0, lang="", targets=_MDTargets(), probe=false, placed=false) =
     _MDStream(io, 2, false, false, 0, inline, line, code, 0, item, 0, nothing, :none, lang, targets, false, probe,
               placed, nothing)
 # Labels are rare, so a stream holds a vector of them only once a `<details>` needs one.
@@ -229,8 +235,8 @@ function _md_write_breaks!(s::_MDStream, byte::UInt8, all_newlines::Bool)
     all_newlines && return
     if s.line > 0
         write(s.io, ' ')
-    elseif !isempty(s.code)
-        write(s.io, _md_code_close(s.code), "\\\n"^n, _md_code_open(s.code))
+    elseif s.code !== nothing
+        push!(s.code.parts, (String(take!(s.code.buf)), n))
     else
         # content that starts with its own line ending needs only the last `\`
         write(s.io, "\\\n"^(n - 1), byte == UInt8('\n') ? "\\" : "\\\n")
@@ -473,20 +479,44 @@ function _md_fenced_div(f, s::_MDStream, attrs::AbstractString, lang)
     println(s, ":::")
     print(s, "\n")
 end
-# A bracketed span `[…]` with the attribute block `attrs`, written only when
-# its content is not empty. The content renders into its own buffer, so the
-# leading and trailing line breaks of a block inside it stay outside the
-# brackets. The brackets leave no trace in Typst, so an anchor on either side
-# of them is adjacent to one inside.
-function _md_span(f, s::_MDStream, attrs::AbstractString, lang)
+# The intermediate buffer has no context properties of its own. Reuse its
+# parent so nested formatting does not build a new IO type at every depth.
+_md_buffer_context(io) = io
+_md_buffer_context(io::_MDContext{IOBuffer}) = io.context
+
+# Delimiters can depend on what the children actually write. Render once,
+# keeping the enclosing context, and leave trailing breaks to the caller.
+function _md_capture_inline(f, s::_MDStream, lang; code=false)
     buf = IOBuffer()
-    t = _MDStream(_MDContext(buf, s.io); inline=s.inline + 1, line=s.line, code=s.code,
+    t = _MDStream(_MDContext(buf, _md_buffer_context(s.io)); inline=s.inline + 1, line=s.line,
+                  code=code || s.code !== nothing ? _MDCode(buf, Tuple{String,Int}[]) : nothing,
                   item=s.item, lang=something(lang, s.lang), targets=s.targets, probe=s.probe)
     t.anchor = s.anchor
     f(t)
     s.blocks += t.blocks
-    text = strip(String(take!(buf)), '\n')
-    if !isempty(text)
+    String(take!(buf)), t
+end
+# A nested span inside inline code can itself contain hard breaks. Keep
+# the span's markers in its text and pass the breaks up to the code span.
+_md_split_code(code) = code !== nothing && !isempty(code.parts)
+function _md_write_split(s, code, tail, left, right)
+    _md_open(s, left)
+    for (part, n) in code.parts
+        print(s, part)
+        s.breaks += n
+    end
+    print(s, tail)
+    _md_close(s, right)
+end
+# A bracketed span `[…]` with the attribute block `attrs`, written only when
+# its content is not empty. The brackets leave no trace in Typst, so an
+# anchor on either side of them is adjacent to one inside.
+function _md_span(f, s::_MDStream, attrs::AbstractString, lang)
+    body, t = _md_capture_inline(f, s, lang)
+    text = strip(body, '\n')
+    if _md_split_code(t.code)
+        _md_write_split(s, t.code, text, "[", "]" * attrs)
+    elseif !isempty(text)
         print(s, _md_span_text(text, attrs))
         s.anchor = t.anchor
     end
@@ -671,63 +701,62 @@ end
 _md_indent_text(s::_MDStream, c::AbstractString) =
     s.placed && s.newlines > 0 && !isempty(c) && all(_md_blank, c) && !get(s, :md_verbatim, false)
 
-# Inline formatting — written straight to io (no intermediate strings). Its
-# content stays one paragraph (a `div` inside a link card stays inside the link
-# text). In a `<pre>` body nothing reads Markdown, so only the content is written.
-for (mark, tags) in ("**" => (:strong, :b), "*" => (:em, :i)), t in tags
-    @eval _md(io, m, node::Node, ::Val{$(QuoteNode(t))}) = _md_emphasis(io, m, node, $mark)
-end
-# A `**` or `*` opens before content and closes after it only where no blank
-# separates them (`**Label: **x` is plain text with asterisks), so the blanks
-# that the content starts or ends with are written outside.
-function _md_emphasis(io, m, node, mark)
-    get(io, :md_verbatim, false) && return _md_recurse(io, m, node)
-    lead, content, tail = _md_split_blanks(node)
-    isempty(lead) || _md_child(io, m, lead)
-    isempty(children(content)) && return
-    _md_open(io, mark); _md_inline_recurse(io, m, content); _md_close(io, mark)
-    isempty(tail) || _md_child(io, m, tail)
-    nothing
-end
-# The blanks that the strings at either end of `node`'s children start and end
-# with, and the node without them (itself when there are none).
-function _md_split_blanks(node)
-    any(c -> c isa AbstractString && (isempty(c) || isspace(first(c)) || isspace(last(c))), children(node)) ||
-        return "", node, ""
-    kids = filter(c -> !(c isa HyperscriptString), children(node))
-    lead = tail = ""
-    while !isempty(kids) && first(kids) isa AbstractString
-        text = lstrip(first(kids))
-        lead *= chopsuffix(first(kids), text)
-        isempty(text) || (kids[1] = text; break)
-        popfirst!(kids)
+# Blanks and backtick runs can cross child boundaries or come from a
+# value's own show. Use the actual output, without showing any child twice.
+# A single string is already that output.
+function _md_inline_body(s, m, node; code=false)
+    kids = children(node)
+    if length(kids) == 1 && first(kids) isa String
+        return first(kids)::String, 0, nothing
     end
-    while !isempty(kids) && last(kids) isa AbstractString
-        text = rstrip(last(kids))
-        tail = chopprefix(last(kids), text) * tail
-        isempty(text) || (kids[end] = text; break)
-        pop!(kids)
-    end
-    lead, Node(tag(node), attrs(node), kids), tail
+    body, t = _md_capture_inline(t -> _md_recurse(t, m, node), s, nothing; code)
+    body, t.breaks, t.code
 end
 
-# A code span's delimiter is longer than any backtick run in its content, and
-# set off by a blank (which readers drop) when there is one.
+# A blank next to an emphasis mark can leave a literal asterisk. Keep the
+# blanks outside the marks and omit the marks when there is no content.
+_md(io, m, n::Node, ::Union{Val{:strong},Val{:b}}) = _md_emphasis(io, m, n, "**")
+_md(io, m, n::Node, ::Union{Val{:em},Val{:i}}) = _md_emphasis(io, m, n, "*")
+function _md_emphasis(io, m, node, mark)
+    get(io, :md_verbatim, false) && return _md_recurse(io, m, node)
+    text, breaks, code = _md_inline_body(io, m, node)
+    a = findfirst(!isspace, text)
+    if _md_split_code(code)
+        _md_write_split(io, code, text, mark, mark)
+    elseif isnothing(a)
+        isempty(text) || _md_child(io, m, text)
+    else
+        b = findlast(!isspace, text)
+        a == 1 || _md_child(io, m, SubString(text, 1, prevind(text, a)))
+        _md_open(io, mark)
+        print(io, SubString(text, a, b))
+        _md_close(io, mark)
+        b == lastindex(text) || _md_child(io, m, SubString(text, nextind(text, b)))
+    end
+    io.breaks += breaks
+    nothing
+end
+
+# A code span's delimiter is longer than any backtick run in its content.
+# Use the same delimiter on both sides of each hard break.
 function _md(io, m, node::Node, ::Val{:code})
     get(io, :md_verbatim, false) && return _md_recurse(io, m, node)
-    ticks = "`"^(_md_backticks(node) + 1)
-    _md_open(io, _md_code_open(ticks))
-    outer, io.code = io.code, ticks
-    _md_inline_recurse(io, m, node)
-    io.code = outer
-    _md_close(io, _md_code_close(ticks))
+    text, breaks, code = _md_inline_body(io, m, node; code=true)
+    parts = _md_split_code(code) ? push!(code.parts, (text, breaks)) : ((text, breaks),)
+    longest = maximum(part -> _md_backticks(first(part)), parts)
+    ticks = "`"^(longest + 1)
+    pad = longest > 0 ? " " : ""
+    for (part, n) in parts
+        if !isempty(part)
+            _md_open(io, ticks)
+            print(io, pad, part, pad)
+            _md_close(io, ticks)
+        end
+        io.breaks += n
+    end
+    nothing
 end
-_md_code_open(ticks) = length(ticks) > 1 ? ticks * " " : ticks
-_md_code_close(ticks) = length(ticks) > 1 ? " " * ticks : ticks
-# The longest run of backticks in text, or in the text of a node.
 _md_backticks(text::AbstractString) = maximum(m -> length(m.match), eachmatch(r"`+", text); init=0)
-_md_backticks(node::Node) = maximum(_md_backticks, children(node); init=0)
-_md_backticks(_) = 0
 # An `<a>` that names no target is no link in Markdown. Without `href` (an
 # htmx-only `h.a("x"; hx_get=…)`) HTML has it represent its contents, and an
 # empty or bare `#` href is the usual placeholder on a script-driven link. It
