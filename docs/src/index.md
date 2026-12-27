@@ -260,6 +260,19 @@ auto([primary_response,
      wrap=string)
 ```
 
+A pair is swapped out of band when it is the value you pass to `auto` or an element of an array you pass. As a child of a node it is already in its place, so it is the same element with its `id` and nothing else. One value can then answer an HTMX request and fill a full page:
+
+```julia
+answer = [h.p("saved"), h.section("rows") => "results"]
+auto(answer; wrap=string)
+# <p>saved</p>
+# <section id="results" hx-swap-oob="true">rows</section>
+auto(h.main(answer); wrap=string)
+# <main><p>saved</p><section id="results">rows</section></main>
+```
+
+A pair of plain values, such as `h.td("a" => 1)`, is data and is written as its text.
+
 ### Table-element OOB workaround
 
 Browsers' `innerHTML` parser silently strips bare `<tr>`/`<td>`/`<th>`/`<thead>`/`<tbody>`/`<tfoot>`/`<caption>`/`<colgroup>`/`<col>` elements that lack a proper parent context. When the OOB content is one of these, `auto` automatically wraps it in a `<template>`, which HTMX understands and unwraps on swap:

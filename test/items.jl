@@ -513,6 +513,71 @@ and `hx-swap-oob` marker.
 end
 
 """
+A `content => id` pair among a node's children is the element `auto` swaps out
+of band, in its place: with the id, without `hx-swap-oob` and the `<template>`
+around table parts. Every format reads it as that node, in a node rebuilt from
+its parts too.
+"""
+@testitem "a pair child is its content with the id" setup=[HTMXTestHelpers] tags=[:unit, :nodes, :auto, :markdown, :hxml] begin
+    section = h.section(h.p("rows"); class="wide")
+    pair = section => "results"
+    placed = h.section(h.p("rows"); class="wide", id="results")
+    @test html(h.main(h.p("saved"), pair)) ==
+        "<main><p>saved</p><section class=\"wide\" id=\"results\"><p>rows</p></section></main>"
+    saved = h.p("saved")
+    rebuilt(kids...) = Node(:main, Dict(), Any[kids...])
+    for page in (h.main(saved, pair), h.main([saved, pair]), h.main((saved, pair)),
+                 h.main(x for x in (saved, pair)), h.main(saved, [pair]), h.main(saved)(pair),
+                 h.main(Any[saved, nothing, pair]), rebuilt(saved, pair), rebuilt([saved, pair]))
+        for format in (html, to_md, hxml)
+            @test format(page) == format(h.main(saved, placed))
+        end
+    end
+    for inline in (h.main("a ", h.b("b") => "x", " c"), rebuilt("a ", h.b("b") => "x", " c")), format in (html, to_md, hxml)
+        @test format(inline) == format(h.main("a ", h.b("b"; id="x"), " c"))
+    end
+    @test !haskey(HTMX.attrs(section), :id)
+    @test all(c -> c isa Node, HTMX.children(h.main([pair, pair])))
+
+    # A Markdown table reads its rows' tags.
+    table(row) = h.table(h.thead(h.tr(h.th("n"))), h.tbody(row))
+    row = h.tr(h.td("5"))
+    @test html(table(row => "row-5")) == html(table(row(; id="row-5")))
+    @test !occursin("template", html(table(row => "row-5")))
+    @test to_md(table(row => "row-5")) == to_md(table(row(; id="row-5")))
+    @test occursin("| 5 |", to_md(table(row => "row-5")))
+
+    # Content that is no node gets the `div` that `auto` gives it.
+    for content in (HTMX.Raw("<b>x</b>"), [h.b("x"), " y"], (h.b("x"), " y"), h.p("x") => "inner")
+        @test html(h.main(content => "slot")) == html(h.main(h.div(content; id="slot")))
+        @test auto(content => "slot"; wrap=identity) == html(h.div(content; id="slot", hx_swap_oob="true"))
+    end
+    @test html(h.main((h.li(x) for x in 1:2) => "slot")) ==
+        "<main><div id=\"slot\"><li>1</li><li>2</li></div></main>"
+
+    # Out of band is what `auto` gets: the value itself or an array's element.
+    @test auto(Any[h.p("saved"), pair]; wrap=identity) == "<p>saved</p>\n" *
+        "<section class=\"wide\" id=\"results\" hx-swap-oob=\"true\"><p>rows</p></section>"
+end
+
+"""
+A pair of plain values is data. As an element it would show its first half
+only, so it stays text, as does any pair whose type has its own `show`.
+"""
+@testitem "a pair of plain values is text" setup=[HTMXTestHelpers] tags=[:unit, :nodes, :markdown, :hxml] begin
+    for pair in ("a" => 1, :a => "b", 1 => 2, [1, 2] => "a", nothing => "a", ("a", 1) => "b")
+        for td in (h.td(pair), h.td([pair]), h.td(Any[pair]), Node(:td, Dict(), Any[pair])), format in (html, to_md, hxml)
+            @test format(td) == format(h.td(string(pair)))
+        end
+    end
+    struct Labelled end
+    Base.show(io::IO, ::MIME"text/html", ::Labelled) = print(io, "<i>content</i>")
+    Base.show(io::IO, ::MIME"text/html", ::Pair{Labelled,Int}) = print(io, "<i>pair</i>")
+    @test html(h.p(Labelled() => 1)) == "<p><i>pair</i></p>"
+    @test html(h.p(Labelled() => "1")) == "<p><div id=\"1\"><i>content</i></div></p>"
+end
+
+"""
 Arbitrary objects (e.g. a `Node`) are rendered by `auto` through their
 `text/html` representation.
 """
