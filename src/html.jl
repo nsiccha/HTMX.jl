@@ -38,14 +38,23 @@ end
 
 function Base.show(io::IO, m::MIME"text/html", n::Node)
     a, kids = attrs(n), children(n)
-    has_script = any(c -> c isa HyperscriptString, kids)
+    # A rebuilt node can retain a collection. Its scripts belong in the
+    # opening tag, so expand it once before writing either part of the node.
+    # The usual, already flat children stay in their original vector.
+    if any(c -> !(c isa Union{Node,String}) && _by_element(m, c), kids)
+        flat = Any[]
+        has_script = _fold_children(_html_collect!, flat, m, kids, false)
+        kids = flat
+    else
+        has_script = any(c -> c isa HyperscriptString, kids)
+    end
     print(io, '<', tag(n))
     for (k, v) in a
         # A normalized `_` attribute is moved to the end, unless the exact-
         # parts constructor supplied an existing `_` slot to replace.
         k === :(-) && continue
         if k === :(_)
-            _html_hyperscript(io, a, kids, has_script)
+            _html_hyperscript(io, n, kids, has_script)
             continue
         end
         # Omit string-valued "false" ONLY for true boolean attributes; for
@@ -55,8 +64,8 @@ function Base.show(io::IO, m::MIME"text/html", n::Node)
         _html_escape(io, string(v))
         print(io, '"')
     end
-    !haskey(a, :(_)) && (haskey(a, :(-)) || has_script) &&
-        _html_hyperscript(io, a, kids, has_script)
+    !haskey(a, :_) && (haskey(a, :-) || has_script) &&
+        _html_hyperscript(io, n, kids, has_script)
     print(io, '>')
     for child in kids
         _show_child(io, m, child)
@@ -64,11 +73,19 @@ function Base.show(io::IO, m::MIME"text/html", n::Node)
     tag(n) in VOID_ELEMENTS || print(io, "</", tag(n), '>')
 end
 
+function _html_collect!(out, m, c, has_script)
+    push!(out, c)
+    has_script || c isa HyperscriptString
+end
+
 # Each fragment goes straight to the destination, so concatenation is linear
 # and rendering never mutates the node's attributes or children.
-function _html_hyperscript(io, a, kids, has_script)
+function _html_hyperscript(io, n, kids, has_script)
+    script = _attr(n, :-)
+    script === nothing && (script = _attr(n, :_))
+    script === nothing && !has_script && return
     print(io, " _=\"")
-    _html_escape(io, string(get(a, :(-), get(a, :(_), ""))))
+    script === nothing || _html_escape(io, string(script))
     if has_script
         for c in kids
             c isa HyperscriptString || continue

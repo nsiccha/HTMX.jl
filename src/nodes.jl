@@ -346,6 +346,20 @@ _show_elements(io, m, xs) = foreach(x -> _show_child(io, m, x), xs)
 _by_element(m, c) = _holds_children(c) || c isa AbstractArray
 _by_element(::MIME"text/html", c) = _holds_children(c)
 
+# HTML collects hyperscript for the opening tag and Hyperview groups text
+# into runs. Both need to see through retained collections, preserving a
+# collection with its own display as a single child.
+function _fold_children(f, out, m, xs, state)
+    for c in xs
+        if !(c isa Union{Node,String}) && _by_element(m, c) && !showable(m, c)
+            state = _fold_children(f, out, m, c, state)
+        else
+            state = f(out, m, c, state)
+        end
+    end
+    state
+end
+
 # Normalizing 3-arg form: accepts any tag / dict / iterable of children and
 # coerces to the canonical field types (hyphenating attribute keys). Used when
 # rebuilding a node from already-extracted parts.

@@ -738,6 +738,22 @@ renders it as the built node, and only HTML carries hyperscript.
     @test hxml(parts(:a, (:href => false, :class => nothing), ("x",))) == hxml(h.a("x"))
 
     script = HTMX.HyperscriptString("on click log 'x'")
+    for absent in (nothing, false)
+        @test html(Node(:div, Dict(:_ => absent), ["text"])) == html(h.div("text"))
+        @test html(parts(:div, (:_ => absent,), (script, "text"))) == html(h.div(script, "text"))
+    end
+    # A retained generator is consumed only once, including its ordinary text.
+    calls = Ref(0)
+    mixed = ((calls[] += 1; x) for x in ("a", (script, h.b("b"))))
+    rebuilt = parts(:div, (:- => "start",), (Any[mixed, script],))
+    @test html(rebuilt) == html(h.div("a", script, h.b("b"), script; _="start"))
+    @test calls[] == 2
+    struct Rich <: AbstractVector{String} end
+    Base.show(io::IO, ::MIME"text/html", ::Rich) = print(io, "<em>rich</em>")
+    Base.show(io::IO, ::MIME"application/vnd.hyperview+xml", ::Rich) = print(io, "<text>rich</text>")
+    rich = parts(:div, (), ((Rich(), script),))
+    @test html(rich) == html(h.div(Raw("<em>rich</em>"), script))
+    @test hxml(rich) == hxml(h.div("rich"))
     @test to_md(h.div(script, "text")) == "text"
     @test to_md(h.a(script, "text"; href="/x")) == "[text](/x)"
     @test hxml(h.div(script, "text")) == hxml(h.div("text"))
@@ -792,6 +808,16 @@ Markdown, so there only the content is written.
     @test to_md(h.p("a", h.strong(" ", ""), "b", h.em(), "c")) == "a bc\n\n"
     @test to_md(h.p(h.strong(HTMX.HyperscriptString("on click"), " x "), "y")) == "**x** y\n\n"
     @test to_md(h.div(h.p("a"), h.strong(" b"))) == "a\n\n**b**"
+    @test to_md(h.strong(_"on click log 1")) == ""
+    @test to_md(h.p("a", h.strong(h.span(" β ")), "c")) == "a **β** c\n\n"
+    @test to_md(Node(:em, Dict(), Any[nothing, (" x ", nothing)])) == "*x* "
+    # Splitting text across many children must not repeatedly copy a growing prefix.
+    spaced(n) = h.p("a", h.em(fill(" ", n), "b", fill(" ", n)), "c")
+    small, large = spaced(2000), spaced(4000)
+    for (n, x) in ((2000, small), (4000, large))
+        @test to_md(x) == "a" * " "^n * "*b*" * " "^n * "c\n\n"
+    end
+    @test (@allocated to_md(large)) < 3 * (@allocated to_md(small))
     node = h.strong("Label: ")
     to_md(node)
     @test HTMX.children(node) == ["Label: "]
@@ -810,6 +836,23 @@ where a hard break closes and reopens the span.
     @test to_md(h.code("`x`")) == "`` `x` ``"
     @test to_md(h.code(h.span("a``b"), "`c")) == "``` a``b`c ```"
     @test to_md(h.code("a`", h.br(), "b")) == "`` a` ``\\\n`` b ``"
+    @test to_md(h.code("a`", "`b")) == to_md(h.code("a``b"))
+    @test to_md(h.code(_"log x")) == ""
+    @test to_md(h.code(h.span("a`"), _"log x", h.span("`b"))) == to_md(h.code("a``b"))
+    @test to_md(h.code("a`", h.br(), "`b")) == "`` a` ``\\\n`` `b ``"
+    @test to_md(h.code(h.strong("a", h.br(), "b"))) == "`**a`\\\n`b**`"
+    @test to_md(h.code(h.span("a", h.br(), "b"; lang="en"))) == "`[a`\\\n`b]{lang=\"en\"}`"
+    @test to_md(h.code("a\\\nb")) == "`a\\\nb`"
+    struct Ticks
+        calls::Ref{Int}
+    end
+    function Base.show(io::IO, ::MIME"text/markdown", value::Ticks)
+        value.calls[] += 1
+        print(io, "``b")
+    end
+    calls = Ref(0)
+    @test to_md(h.code("a`", Ticks(calls))) == to_md(h.code("a```b"))
+    @test calls[] == 1
     @test to_md(h.p("a", h.br(), h.code("b"))) == "a\\\n`b`\n\n"
 end
 

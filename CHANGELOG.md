@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.16
+
+- HTML keeps hyperscript inside nested collections when rendering a rebuilt
+  node. It omits a `_` attribute set to `nothing` or `false`.
+- Markdown puts whitespace outside emphasis marks even when it comes from
+  nested children. Empty emphasis writes no marks. Inline code uses a delimiter
+  longer than any run of backticks, including runs split across children.
+
 ## 1.4.15
 
 - A pair `content => id` among a node's children renders as the content with that
