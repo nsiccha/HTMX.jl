@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.17
+
+- A node rebuilt with `Node(tag, attrs, children)` renders as the built one in
+  Markdown and Hyperview XML wherever its children hold a collection or a
+  `content => id` pair. Markdown left out such table rows and cells, lost the
+  language of a code block and wrote a `<details>` label as plain text.
+- A matrix directly inside a `<figure>` writes each element as a block of its own
+  in Markdown, as a vector there does.
+
 ## 1.4.16
 
 - HTML keeps hyperscript inside nested collections when rendering a rebuilt

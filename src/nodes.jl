@@ -321,24 +321,17 @@ _is_markup(::Base.Generator) = true
 _is_markup(c) = showable(MIME"text/html"(), c) || _holds_children(c) && any(_is_markup, c)
 
 # A node's child in the format `m`, for every serializer: its own `show` when it
-# has one for `m`, else its elements or its text, escaped as `m` needs
-# (`_show_text`). So an ordinary value renders inside a node without HTMX
-# advertising the format for the value itself. The builders splice collections
-# and drop `nothing`; a node rebuilt from parts may still hold either, and
-# renders as if it did not. A hyperscript child is browser code: HTML writes it as
-# the `_` attribute (see `_html_hyperscript`), and no format has it as content.
+# has one for `m`, else its text, escaped as `m` needs (`_show_text`). So an
+# ordinary value renders inside a node without HTMX advertising the format for
+# the value itself. A hyperscript child is browser code: HTML writes it as the
+# `_` attribute (see `_html_hyperscript`), and no format has it as content.
 # Nodes and strings are most children, and need no `showable`, which costs more
 # than writing them.
 _show_child(io, m, c::Node) = show(io, m, c)
 _show_child(io, m, c::String) = _show_text(io, m, c)
-_show_child(io, m, ::Union{Nothing,HyperscriptString}) = nothing
-_show_child(io, m, p::Pair) = (c = _pair_child(p);
-    c isa Pair ? invoke(_show_child, Tuple{Any,Any,Any}, io, m, c) : _show_elements(io, m, (c,)))
+_show_child(io, m, ::HyperscriptString) = nothing
 _show_child(io, m, c) =
-    showable(m, c) ? show(io, m, c) :
-    _by_element(m, c) ? _show_elements(io, m, c) :
-    _show_text(io, m, c isa AbstractString ? c : string(c))
-_show_elements(io, m, xs) = foreach(x -> _show_child(io, m, x), xs)
+    showable(m, c) ? show(io, m, c) : _show_text(io, m, c isa AbstractString ? c : string(c))
 
 # Whether a collection is written element by element in the format `m`. The
 # builders keep a matrix as one child: HTML writes it as its text (`[1 2; 3 4]`),
@@ -346,18 +339,38 @@ _show_elements(io, m, xs) = foreach(x -> _show_child(io, m, x), xs)
 _by_element(m, c) = _holds_children(c) || c isa AbstractArray
 _by_element(::MIME"text/html", c) = _holds_children(c)
 
-# HTML collects hyperscript for the opening tag and Hyperview groups text
-# into runs. Both need to see through retained collections, preserving a
-# collection with its own display as a single child.
-function _fold_children(f, out, m, xs, state)
-    for c in xs
-        if !(c isa Union{Node,String}) && _by_element(m, c) && !showable(m, c)
-            state = _fold_children(f, out, m, c, state)
-        else
-            state = f(out, m, c, state)
+# The node that a serializer reads: `n` as the builders would have made it. They
+# splice collections, place pairs and drop `nothing`. A node rebuilt from its
+# parts may still hold any of them, and renders as if it did not. So each format
+# passes a node through here before it looks at the children. A collection with
+# its own display in `m` stays one child. `deep` covers the nodes below `n` too,
+# for a writer that looks further down than its own children. A node that is flat
+# already, as nearly every one is, comes back as it is.
+function _flat(m, n::Node, deep=false)
+    kids = children(n)
+    all(c -> _one_child(m, c), kids) || (kids = _splice!(Any[], m, kids))
+    if deep
+        for i in eachindex(kids)
+            c = kids[i]
+            c isa Node || continue
+            flat = _flat(m, c, true)
+            flat === c && continue
+            kids === children(n) && (kids = copy(kids))
+            kids[i] = flat
         end
     end
-    state
+    kids === children(n) ? n : Node(tag(n), attrs(n), kids)
+end
+_one_child(m, c) = c isa Union{Node,String} || !(c === nothing || c isa Pair || _spliced(m, c))
+# A plain array of nodes is shown by HTMX's own method, which writes the elements.
+_spliced(m, c) = _by_element(m, c) && (c isa StridedArray{Node} || !showable(m, c))
+function _splice!(out, m, xs)
+    for c in xs
+        c isa Pair && (c = _pair_child(c))
+        c === nothing && continue
+        _spliced(m, c) ? _splice!(out, m, c) : push!(out, c)
+    end
+    out
 end
 
 # Normalizing 3-arg form: accepts any tag / dict / iterable of children and

@@ -50,7 +50,8 @@ Base.show(io::IO, ::MIME"application/vnd.hyperview+xml", ::HyperscriptString) = 
 Base.show(io::IO, m::MIME"application/vnd.hyperview+xml", xs::AbstractArray{Node}) =
     foreach(x -> show(io, m, x), xs)
 # Node: dispatch by tag via _hxml(io, m, node, ::Val{tag}).
-Base.show(io::IO, m::MIME"application/vnd.hyperview+xml", n::Node) = _hxml(io, m, n, Val(tag(n)))
+Base.show(io::IO, m::MIME"application/vnd.hyperview+xml", n::Node) =
+    _hxml(io, m, _flat(m, n), Val(tag(n)))
 
 _show_text(io, ::MIME"application/vnd.hyperview+xml", x::AbstractString) = _xml_escape(io, x)
 
@@ -87,7 +88,10 @@ end
 # into a single <text> run; standalone (block) children emit directly. This is
 # what keeps bare text out of <view> (which Hyperview does not render).
 function _hxml_view_children(io, m, node)
-    run = _fold_children(_hxml_view_child, io, m, children(node), false)
+    run = false
+    for c in children(node)
+        run = _hxml_view_child(io, m, c, run)
+    end
     run && print(io, "</text>")
 end
 

@@ -37,17 +37,9 @@ function _referenced_text(ref::AbstractString)
 end
 
 function Base.show(io::IO, m::MIME"text/html", n::Node)
+    n = _flat(m, n)
     a, kids = attrs(n), children(n)
-    # A rebuilt node can retain a collection. Its scripts belong in the
-    # opening tag, so expand it once before writing either part of the node.
-    # The usual, already flat children stay in their original vector.
-    if any(c -> !(c isa Union{Node,String}) && _by_element(m, c), kids)
-        flat = Any[]
-        has_script = _fold_children(_html_collect!, flat, m, kids, false)
-        kids = flat
-    else
-        has_script = any(c -> c isa HyperscriptString, kids)
-    end
+    has_script = any(c -> c isa HyperscriptString, kids)
     print(io, '<', tag(n))
     for (k, v) in a
         # A normalized `_` attribute is moved to the end, unless the exact-
@@ -71,11 +63,6 @@ function Base.show(io::IO, m::MIME"text/html", n::Node)
         _show_child(io, m, child)
     end
     tag(n) in VOID_ELEMENTS || print(io, "</", tag(n), '>')
-end
-
-function _html_collect!(out, m, c, has_script)
-    push!(out, c)
-    has_script || c isa HyperscriptString
 end
 
 # Each fragment goes straight to the destination, so concatenation is linear
