@@ -7,12 +7,16 @@ web frameworks built on top of HTMX.jl typically inject their own wrapper.
 
 - `AbstractString` — passed through to `wrap`
 - `AbstractArray` — elements are recursively `auto`'d and joined with newlines
-- `Pair(content, id)` — wrapped in an OOB-swap `div` with `hx-swap-oob="true"`
-  (table elements like `<tr>` are additionally wrapped in `<template>` so HTMX
-  can swap them past the browser's `innerHTML` parser). Only the value itself and
-  the elements of an array are swapped: as a child of a [`Node`](@ref), the pair
-  is the same element in its place, without `hx-swap-oob`
+- `content => id` — `auto` keeps a [`Node`](@ref)'s tag and wraps other
+  content in a `<div>`. It adds `id` and `hx-swap-oob="true"` to the resulting
+  element. Table parts such as `<tr>` also get a surrounding `<template>`
+  so the browser's `innerHTML` parser preserves them.
 - Anything else — rendered via `repr("text/html", x)`
+
+Pass a pair directly to `auto` or in an array for an out-of-band swap.
+As a child of a node, `h.span("42") => "count"` renders in place as
+`<span id="count">42</span>`. A pair of plain values such as `"a" => 1`
+remains text there.
 """
 auto(x; wrap) = wrap(repr("text/html", x))
 auto(x::AbstractString; wrap) = wrap(x)
