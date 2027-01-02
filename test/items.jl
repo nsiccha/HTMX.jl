@@ -757,6 +757,34 @@ renders it as the built node, and only HTML carries hyperscript.
     @test to_md(h.div(script, "text")) == "text"
     @test to_md(h.a(script, "text"; href="/x")) == "[text](/x)"
     @test hxml(h.div(script, "text")) == hxml(h.div("text"))
+
+    # Elements whose writer looks for certain children find them in a collection
+    # or a pair, one level further down too.
+    row(x) = h.tr(h.td(x))
+    thead = h.thead(h.tr(h.th("n")))
+    wrappers = (k -> Any[Any[k...]], k -> Any[Node[k...]], k -> Any[Tuple(k)], k -> Any[(x for x in k)],
+                k -> Any[x => "i$i" for (i, x) in enumerate(k)], k -> Any[nothing, Any[(x,) for x in k]])
+    for wrap in wrappers, (tag, kids, outer) in (
+            (:table, [thead, h.tbody(row("5"), row("6"))], identity),
+            (:tbody, [row("5"), row("6")], x -> h.table(thead, x)),
+            (:tr, [h.td("5"), h.td("6")], x -> h.table(h.tr(h.th("a"), h.th("b")), x)),
+            (:td, [h.b("5"), h.i("6")], x -> h.table(thead, h.tr(x))),
+            (:details, [h.summary("s"), h.p("b")], identity),
+            (:summary, [h.h2("s"), h.p("b")], x -> h.details(x, h.p("c"))),
+            (:figure, [h.p("b"), h.figcaption("c")], identity),
+            (:figcaption, [h.b("c"), h.i("d")], x -> h.figure(h.p("b"), x)),
+            (:pre, [h.code("x\ny"; class="language-julia")], identity),
+            (:section, [h.h2("H"), h.p("b")], x -> h.div(h.a("go"; href="#s"), x(; id="s"))),
+            (:ul, [h.li("a"), h.li("b")], identity),
+            (:div, [h.time(h.b("t")), h.p("b")], identity))
+        given = wrap(kids)
+        for format in (html, to_md, hxml)
+            @test format(outer(parts(tag, (), given))) == format(outer(h(tag, given...)))
+        end
+    end
+    # A node that is flat already is read as it is.
+    flat = h.table(thead, h.tbody(row("5")))
+    @test HTMX._flat(MIME"text/markdown"(), flat, true) === flat
 end
 
 """

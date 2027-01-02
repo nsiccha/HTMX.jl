@@ -319,10 +319,15 @@ _md_inline_recurse(s::_MDStream, m, node) =
 
 # Node: dispatch by tag via _md(io, m, node, ::Val{tag}), with the node's own
 # id and language written as its kind places them (see `_md_attrs`)
-Base.show(io::IO, m::MIME"text/markdown", n::Node) = _md_show(io, m, n)
+# The links are read before anything is written, and a table, figure or
+# `<details>` reads below its own children, so the whole tree is made flat here,
+# once: a node inside it goes straight to `_md_node`.
+Base.show(io::IO, m::MIME"text/markdown", n::Node) = _md_show(io, m, _flat(m, n, true))
+_show_child(io::_MDStream, m, c::Node) = _md_node(io, m, c)
 # Only a node array identifies itself as HTMX content. Mixed groups opt in
 # through a parent node, so ordinary Julia arrays keep their own display.
-Base.show(io::IO, m::MIME"text/markdown", xs::AbstractArray{Node}) = _md_show(io, m, xs)
+Base.show(io::IO, m::MIME"text/markdown", xs::AbstractArray{Node}) =
+    _md_show(io, m, map(n -> _flat(m, n, true), xs))
 function _md_node(s::_MDStream, m, n::Node)
     v = Val(tag(n))
     id, lang = _md_link_id(s, n), _md_lang_change(s, n)
@@ -680,7 +685,6 @@ _md_recurse(io, m, node) = for c in children(node)
     _md_child(io, m, c)
 end
 _show_text(io, ::MIME"text/markdown", x::AbstractString) = print(io, x)
-_show_elements(io::_MDStream, m, xs) = foreach(x -> _md_child(io, m, x), xs)
 
 # Outside a Markdown stream (a `<pre>` body) children are written verbatim.
 _md_child(io, m, c) = _show_child(io, m, c)
